@@ -615,6 +615,9 @@
     <ClCompile Include="..\Private\RenderingBenchmark.cpp">
       <Filter>03. Tools\10. Rendering</Filter>
     </ClCompile>
+    <ClCompile Include="..\Private\RenderingBenchmark_FrameCapture.cpp">
+      <Filter>03. Tools\10. Rendering</Filter>
+    </ClCompile>
     <ClCompile Include="..\Private\BossCompositionDocument.cpp">
       <Filter>03. Tools\05. Sequencer\04.ShadowDocuments</Filter>
     </ClCompile>
@@ -2494,6 +2497,15 @@
     <ClCompile Include="..\Private\WorldLevelTool.cpp">
       <Filter>03. Tools\00. Map\01.WorldTools</Filter>
     </ClCompile>
+    <ClInclude Include="..\Public\WorldSceneDxrPreview.h">
+      <Filter>03. Tools\00. Map\01.WorldTools</Filter>
+    </ClInclude>
+    <ClCompile Include="..\Private\WorldSceneDxrPreview.cpp">
+      <Filter>03. Tools\00. Map\01.WorldTools</Filter>
+    </ClCompile>
+    <CustomBuild Include="..\Bin\ShaderFiles\Shader_WorldSceneDxrPreview.hlsl">
+      <Filter>03. Tools\00. Map\01.WorldTools</Filter>
+    </CustomBuild>
     <ClCompile Include="..\Private\WorldSceneTool.cpp">
       <Filter>03. Tools\00. Map\01.WorldTools</Filter>
     </ClCompile>

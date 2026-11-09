@@ -9,6 +9,10 @@
 
 NS_BEGIN(Engine)
 
+struct DISPLAY_PREVIEW_SETTINGS;
+class ITemporalFrameObserver;
+
+class CDisplayExposureMeter;
 class CGpuSceneVisibility;
 class CGpuVisibilityHiZ;
 struct PRESENTATION_SCREEN_POST_DESC;
@@ -39,7 +43,8 @@ public:
 
 	HRESULT Initialize();
 	HRESULT Add_RenderObject(RENDERGROUP eRenderGroupID, shared_ptr<CGameObject> pRenderObject);
-	HRESULT Draw(bool staticOcclusionAllowed = false);
+	HRESULT Draw(bool staticOcclusionAllowed = false, const DISPLAY_PREVIEW_SETTINGS* displayPreview = nullptr,
+		ITemporalFrameObserver* frameObserver = nullptr);
     // Level 소유 장면을 weak 참조하므로 등록 자체가 언로드를 막지 않는다.
     void Register_GpuSceneVisibility(const shared_ptr<CGpuSceneVisibility>& scene);
     void Unregister_GpuSceneVisibility(const CGpuSceneVisibility* scene);
@@ -71,6 +76,7 @@ public:
 	HRESULT Refresh_SceneColorSnapshot();
     void Request_SceneEnvironmentReplacement() { m_bSceneEnvironmentReplaced = true; }
     bool_t Is_SceneEnvironmentReplaced() const { return m_bSceneEnvironmentReplaced; }
+	HRESULT Get_DisplayExposureStatus() const { return m_DisplayMeterStatus; }
 	const RENDER_QUALITY_SETTINGS& Get_RenderQualitySettings() const { return m_RenderQualitySettings; }
 	HRESULT Apply_RenderQualitySettings(const RENDER_QUALITY_SETTINGS& Settings);
 	const MATERIAL_RENDER_SETTINGS& Get_MaterialRenderSettings() const { return m_MaterialRenderSettings; }
@@ -130,6 +136,9 @@ private:
 	vector<shared_ptr<CGameObject>>		m_RenderObjects[ETOUI(RENDERGROUP::END)];
 
     std::vector<weak_ptr<CGpuSceneVisibility>> m_GpuScenes;
+    std::unique_ptr<CDisplayExposureMeter> m_DisplayMeter;
+    float m_fDisplayDeltaSeconds = 0.f;
+    HRESULT m_DisplayMeterStatus = S_FALSE;
     std::unique_ptr<CGpuVisibilityHiZ> m_GpuHiZ;
     uint64_t m_GpuVisibilityFrame = 0u;
     bool m_GpuHiZUnavailable = false;
@@ -230,7 +239,8 @@ private:
 	HRESULT Render_Bloom();
 	HRESULT Render_BloomPass(const wstring_t& strMRTTag,
 		ComPtr<ID3D11ShaderResourceView> pSourceSRV, DEFERRED ePass);
-	HRESULT Render_Final(bool_t bPortrait = false);
+	uint64_t m_iWorldDrawId = 0;
+	HRESULT Render_Final(bool_t bPortrait = false, const DISPLAY_PREVIEW_SETTINGS* displayPreview = nullptr);
 	HRESULT Render_UI();
 	HRESULT Capture_PickingDepth();
 	HRESULT Render_Picking();

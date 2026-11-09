@@ -3,6 +3,8 @@
 // D3D11 장치·context·swap chain과 ComPtr, 창 모드·엔진 수학 타입을 선언한다.
 #include "Engine_Defines.h"
 
+struct ID3D12CommandQueue;
+
 NS_BEGIN(Engine)
 
 /* DX9 */
@@ -46,6 +48,14 @@ public:
 	/* 후면 버퍼를 전면버퍼로 교체한다.(백버퍼를 화면에 직접 보여준다.) */
 	// Render_End가 동기 간격 0으로 화면을 제출한다. 실패 코드를 그대로 반환하고 CPU 소요 시간을 측정한다.
 	HRESULT Present();
+    // 월드 렌더 스레드가 보관한 HUD 이전의 장면/깊이/움직임을 다음 Present까지 차용한다.
+    // Stage를 생략한 프레임과 취소·크기 변경은 이전 보간 이력을 끊는다.
+    bool Supports_LiveXmx() const { return m_bLiveXmxCapable; }
+    HRESULT Stage_LiveXmx(uint64_t frameId, uint32_t multiplier, bool reset, const XMFLOAT4X4& projection,
+        ID3D11Texture2D* hudless, ID3D11Texture2D* depth, ID3D11Texture2D* motion);
+    void Cancel_LiveXmx();
+    const char* Get_LiveXmxStatus() const;
+    uint32_t Get_LastLiveXmxPresentCount() const;
 
 	// GameInstance가 Target_Manager의 출력 참조를 놓은 뒤 호출한다. 크기는 물리 픽셀이다.
 	// 새 깊이 자원을 먼저 준비하고 백버퍼 교체 실패는 가능한 범위에서 복원하며, 복원 실패도 반환한다.
@@ -103,6 +113,9 @@ private:
 	// 모드 전환이나 실패 복원 뒤에는 같은 픽셀 크기여도 버퍼를 다시 구성해야 한다.
 	// 폭/높이는 마지막으로 채택한 백버퍼 크기이며 모드 전환 요청값과 구분한다.
 	bool m_bBackBufferResizePending = false;
+    ComPtr<ID3D12CommandQueue> m_pInteropQueue;
+    std::unique_ptr<class CLiveXmxPresenter> m_LiveXmx;
+    bool m_bLiveXmxCapable = false;
 	int32_t								m_iWinSizeX = {};
 	int32_t								m_iWinSizeY = {};
 
@@ -110,7 +123,7 @@ private:
 	/* 스왑체인에게 필수적으로 필요한 데이터는 백버퍼가 필요하여 백버퍼를 생성하기위한 정보를 던져준다. */
 	/* 스왑체인객체를 만들었다 == 백버퍼(텍스쳐)가 생성된다. */
 	// 현재 장치의 DXGI factory로 창의 swap chain을 만든다. 자동 Alt+Enter 전환은 막고 앱 설정이 모드를 소유한다.
-	HRESULT Ready_SwapChain(HWND hWnd, WINMODE isWindowed, int32_t iWinCX, int32_t iWinCY);
+	HRESULT Ready_SwapChain(HWND hWnd, WINMODE isWindowed, int32_t iWinCX, int32_t iWinCY, bool useD3D11On12);
 	// swap chain의 0번 버퍼를 일시 차용해 RTV를 만든다. 로컬 texture 참조는 반환하면서 해제된다.
 	HRESULT Ready_BackBufferRenderTargetView();	
 	// 백버퍼와 같은 픽셀 크기의 D24S8 texture/DSV를 준비한다. 실제 소유 참조는 멤버 DSV에 남는다.

@@ -201,6 +201,9 @@
     <ClInclude Include="..\Public\Engine_Macro.h" />
     <ClInclude Include="..\Public\Engine_Struct.h" />
     <ClInclude Include="..\Public\Engine_InitTypes.h" />
+    <ClInclude Include="..\Public\DisplayPreviewSettings.h" />
+    <ClInclude Include="..\Public\TemporalFrameView.h" />
+    <ClInclude Include="..\Public\LiveXmxABI.h" />
     <ClInclude Include="..\Public\Engine_RenderTypes.h" />
     <ClInclude Include="..\Public\Engine_RenderFwd.h" />
     <ClInclude Include="..\Public\Engine_AnimationTypes.h" />
@@ -814,6 +817,30 @@
     <None Include="..\ThirdPartyLib\MaskedOcclusionCulling\license.txt" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="..\Private\LiveXmxPresenter.h" />
+    <ClCompile Include="..\Private\LiveXmxPresenter.cpp" />
+    <ClInclude Include="..\Private\LiveFrameInputs.h" />
+    <ClCompile Include="..\Private\LiveFrameInputs.cpp">
+      <AdditionalIncludeDirectories>$(IntDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <CustomBuild Include="..\Bin\ShaderFiles\Shader_LiveFrameMotion.hlsl">
+      <Message>Compiling XMX motion and depth inputs</Message>
+      <Command>&quot;$(WindowsSDK_ExecutablePath_x64.Split(';')[0])\fxc.exe&quot; /nologo /WX /T cs_5_0 /E Main /D XMX_FLOW_TILES=1 /Fh &quot;$(IntDir)LiveFrameTileShader.h&quot; /Vn g_LiveFrameTile &quot;%(FullPath)&quot;
+if errorlevel 1 exit /b 1
+&quot;$(WindowsSDK_ExecutablePath_x64.Split(';')[0])\fxc.exe&quot; /nologo /WX /T cs_5_0 /E Main /Fh &quot;$(IntDir)LiveFrameResolveShader.h&quot; /Vn g_LiveFrameResolve &quot;%(FullPath)&quot;</Command>
+      <Outputs>$(IntDir)LiveFrameTileShader.h;$(IntDir)LiveFrameResolveShader.h</Outputs>
+      <LinkObjects>false</LinkObjects>
+    </CustomBuild>
+    <ClInclude Include="..\Private\DisplayExposureMeter.h" />
+    <ClCompile Include="..\Private\DisplayExposureMeter.cpp">
+      <AdditionalIncludeDirectories>$(IntDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <CustomBuild Include="..\Bin\ShaderFiles\Shader_AutoExposure.hlsl">
+      <Message>Compiling HDR luminance meter (cs_5_0)</Message>
+      <Command>&quot;$(WindowsSDK_ExecutablePath_x64.Split(';')[0])\fxc.exe&quot; /nologo /WX /T cs_5_0 /E Main /Fh &quot;$(IntDir)AutoExposureShader.h&quot; /Vn g_AutoExposure &quot;%(FullPath)&quot;</Command>
+      <Outputs>$(IntDir)AutoExposureShader.h</Outputs>
+      <LinkObjects>false</LinkObjects>
+    </CustomBuild>
     <ClInclude Include="..\Public\GpuSceneVisibility.h" />
     <ClCompile Include="..\Private\GpuSceneVisibility.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>

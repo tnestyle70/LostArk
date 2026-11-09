@@ -740,6 +740,11 @@
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
       <ForcedIncludeFiles />
     </ClCompile>
+    <ClCompile Include="..\Private\RenderingBenchmark_FrameCapture.cpp">
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <ForcedIncludeFiles />
+    </ClCompile>
     <ClCompile Include="..\Private\BossCompositionDocument.cpp" />
     <ClCompile Include="..\Private\SequencerTool.cpp" />
     <ClCompile Include="..\Private\AssetPreparationBatch.cpp" />
@@ -1223,6 +1228,18 @@
     <ClCompile Include="..\Private\WorldObjectTool.cpp" />
     <ClCompile Include="..\Private\WorldLevelTool.cpp" />
     <ClCompile Include="..\Private\WorldLevelHierarchy.cpp" />
+    <ClCompile Include="..\Private\WorldSceneDxrPreview.cpp">
+      <AdditionalIncludeDirectories>$(IntDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <ClInclude Include="..\Public\WorldSceneDxrPreview.h" />
+    <CustomBuild Include="..\Bin\ShaderFiles\Shader_WorldSceneDxrPreview.hlsl">
+      <ExcludedFromBuild Condition="'$(Configuration)'!='Debug'">true</ExcludedFromBuild>
+      <Message>Compiling DXR mesh preview (cs_6_5)</Message>
+      <Command>&quot;$(WindowsSDK_ExecutablePath_x64.Split(';')[0])\dxc.exe&quot; -E CSMain -T cs_6_5 -WX -Fh &quot;$(IntDir)WorldSceneDxrPreviewShader.h&quot; -Vn g_WorldSceneDxrPreview &quot;%(FullPath)&quot;</Command>
+      <AdditionalInputs>$(MSBuildProjectFullPath);%(AdditionalInputs)</AdditionalInputs>
+      <Outputs>$(IntDir)WorldSceneDxrPreviewShader.h</Outputs>
+      <LinkObjects>false</LinkObjects>
+    </CustomBuild>
     <ClCompile Include="..\Private\WorldSceneTool.cpp" />
     <ClCompile Include="..\Private\WorldSceneTool_Animation.cpp" />
     <ClInclude Include="..\Public\WorldSceneTool.h" />

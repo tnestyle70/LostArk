@@ -18,11 +18,13 @@
 #include "Target_Manager.h"
 #include "Object_Manager.h"
 #include "Graphic_Device.h"
+#include "LiveFrameInputs.h"
 #include "Prototype_Manager.h"
 #include "Profiler.h"
 #include "Physics_Manager.h"
 
 #include <atomic>
+#include <chrono>
 
 namespace
 {
@@ -256,6 +258,7 @@ void CGameInstance::Refresh_CameraState()
 
 HRESULT CGameInstance::Render_Begin(const float4_t* pClearColor)
 {
+    m_CountLiveWorld = false;
 	if (FAILED(m_pGraphic_Device->Clear_BackBuffer_View(pClearColor)))
 		return E_FAIL;
 
@@ -267,20 +270,127 @@ HRESULT CGameInstance::Render_Begin(const float4_t* pClearColor)
 
 HRESULT CGameInstance::Render(const bool staticOcclusionAllowed)
 {
-	const HRESULT hDrawResult = m_pRenderer->Draw(staticOcclusionAllowed);
-	if (FAILED(hDrawResult))
-		return hDrawResult;
+	return Render(staticOcclusionAllowed, nullptr);
+}
 
-	const HRESULT hLevelResult = m_pLevel_Manager->Render();
-	if (FAILED(hLevelResult))
-		return hLevelResult;
+HRESULT CGameInstance::Render(const bool staticOcclusionAllowed, const DISPLAY_PREVIEW_SETTINGS* displayPreview,
+    ITemporalFrameObserver* frameObserver, const bool allowLiveGeneration)
+{
+    // 같은 pre-HUD 지점에서만 두 소비자를 호출한다. 일반 draw는 observer가 없어 GPU 입력을 만들지 않는다.
+    class WorldFrameObserver final : public ITemporalFrameObserver
+    {
+    public:
+        WorldFrameObserver(CLiveFrameInputs* live, CGraphic_Device* graphics,
+            uint32_t multiplier, ITemporalFrameObserver* capture)
+            : m_Live(live), m_Graphics(graphics), m_Multiplier(multiplier), m_Capture(capture) {}
+        void Observe(const TEMPORAL_FRAME_VIEW& frame) noexcept override
+        {
+            if (m_Live) (void)m_Live->Stage(frame,*m_Graphics,m_Multiplier);
+            if (m_Capture) m_Capture->Observe(frame);
+        }
+    private:
+        CLiveFrameInputs* m_Live;
+        CGraphic_Device* m_Graphics;
+        uint32_t m_Multiplier;
+        ITemporalFrameObserver* m_Capture;
+    };
+    auto* live = allowLiveGeneration ? m_LiveFrameInputs.get() : nullptr;
+    if (!live && m_LiveFrameInputs) m_LiveFrameInputs->Invalidate();
+    WorldFrameObserver observer(live,m_pGraphic_Device.get(),m_LiveXmxMultiplier,frameObserver);
+    HRESULT result = m_pRenderer->Draw(staticOcclusionAllowed, displayPreview, live ? &observer : frameObserver);
+    if (SUCCEEDED(result))
+        result = m_pLevel_Manager->Render();
+    if (FAILED(result))
+    {
+        // 월드가 UI/Present까지 닫히지 못하면 후보를 폐기하고 다음 성공 프레임부터 새 이력을 시작한다.
+        if (live)
+        {
+            live->Invalidate();
+            m_pGraphic_Device->Cancel_LiveXmx();
+        }
+        return result;
+    }
+    m_CountLiveWorld = live != nullptr;
+    return S_OK;
+}
 
-	return S_OK;
+bool CGameInstance::Supports_LiveXmx() const
+{
+    return m_pGraphic_Device && m_pGraphic_Device->Supports_LiveXmx();
+}
+
+HRESULT CGameInstance::Set_LiveXmxMultiplier(uint32_t multiplier)
+{
+    if (!multiplier || multiplier > 6) return E_INVALIDARG;
+    if (multiplier == m_LiveXmxMultiplier) return S_OK;
+    if (multiplier > 1 && !Supports_LiveXmx()) return DXGI_ERROR_UNSUPPORTED;
+    if (multiplier > 1 && !m_LiveFrameInputs)
+    {
+        m_LiveFrameInputs.reset(new (std::nothrow) CLiveFrameInputs());
+        if (!m_LiveFrameInputs) return E_OUTOFMEMORY;
+    }
+    if (m_pGraphic_Device) m_pGraphic_Device->Cancel_LiveXmx();
+    if (multiplier == 1) m_LiveFrameInputs.reset();
+    else m_LiveFrameInputs->Invalidate();
+    Reset_LiveXmxRates();
+    m_LiveXmxMultiplier = multiplier;
+    return S_OK;
+}
+
+const char* CGameInstance::Get_LiveXmxStatus() const
+{
+    if (m_LiveFrameInputs && FAILED(m_LiveFrameInputs->LastInputResult()))
+        return m_LiveFrameInputs->LastInputResult() == E_INVALIDARG ?
+            "Unsupported color/depth, extent or camera. Rendering the real frame." :
+            "Could not prepare or stage temporal inputs. Rendering the real frame.";
+    return m_pGraphic_Device ? m_pGraphic_Device->Get_LiveXmxStatus() : "No graphics device.";
+}
+
+uint32_t CGameInstance::Get_LastLiveXmxPresentCount() const
+{
+    return m_pGraphic_Device ? m_pGraphic_Device->Get_LastLiveXmxPresentCount() : 0;
+}
+
+void CGameInstance::Reset_LiveXmxRates() noexcept
+{
+    m_LiveRateStart = 0.0;
+    m_LiveRateDraws = m_LiveRatePresents = 0;
+    m_LiveRenderedRate = m_LiveSubmittedRate = 0.f;
+}
+
+bool CGameInstance::Get_LiveXmxRates(float& renderedPerSecond, float& submittedPerSecond) const
+{
+    renderedPerSecond = m_LiveRenderedRate;
+    submittedPerSecond = m_LiveSubmittedRate;
+    return m_LiveRenderedRate > 0.f;
 }
 
 HRESULT CGameInstance::Render_End()
 {
-	return m_pGraphic_Device->Present();
+    const HRESULT result = m_pGraphic_Device->Present();
+    if (!m_CountLiveWorld || result != S_OK)
+    {
+        if (m_LiveRateStart != 0.0) Reset_LiveXmxRates();
+        return result;
+    }
+    m_CountLiveWorld = false;
+    const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    if (m_LiveRateStart == 0.0)
+    {
+        m_LiveRateStart = now;
+        return result;
+    }
+    ++m_LiveRateDraws;
+    m_LiveRatePresents += m_pGraphic_Device->Get_LastLiveXmxPresentCount();
+    const double elapsed = now - m_LiveRateStart;
+    if (elapsed >= 1.0)
+    {
+        m_LiveRenderedRate = static_cast<float>(m_LiveRateDraws / elapsed);
+        m_LiveSubmittedRate = static_cast<float>(m_LiveRatePresents / elapsed);
+        m_LiveRateStart = now;
+        m_LiveRateDraws = m_LiveRatePresents = 0;
+    }
+    return result;
 }
 
 HRESULT CGameInstance::Clear_Resources(uint32_t iClearLevelID)
@@ -581,6 +691,11 @@ RENDER_OPTIMIZATION_SETTINGS CGameInstance::Get_RenderOptimizationSettings() con
 HRESULT CGameInstance::Apply_RenderOptimizationSettings(const RENDER_OPTIMIZATION_SETTINGS& settings)
 {
     return m_pRenderer ? m_pRenderer->Apply_RenderOptimizationSettings(settings) : E_FAIL;
+}
+
+HRESULT CGameInstance::Get_DisplayExposureStatus() const
+{
+    return m_pRenderer ? m_pRenderer->Get_DisplayExposureStatus() : S_FALSE;
 }
 
 RENDER_QUALITY_SETTINGS CGameInstance::Get_RenderQualitySettings() const
@@ -889,6 +1004,9 @@ void CGameInstance::Release_Engine()
 	m_pSound_Manager.reset();
 #endif
 	m_pInput_Device.reset();
+    m_LiveFrameInputs.reset();
+    m_LiveXmxMultiplier = 1;
+    Reset_LiveXmxRates();
 	if (nullptr != m_pGraphic_Device)
 		m_pGraphic_Device->Shutdown();
 	m_pGraphic_Device.reset();

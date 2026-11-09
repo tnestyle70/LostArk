@@ -270,6 +270,15 @@
     <ClInclude Include="..\Public\Engine_InitTypes.h">
       <Filter>99.Defines</Filter>
     </ClInclude>
+    <ClInclude Include="..\Public\DisplayPreviewSettings.h">
+      <Filter>99.Defines</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Public\TemporalFrameView.h">
+      <Filter>99.Defines</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Public\LiveXmxABI.h">
+      <Filter>99.Defines</Filter>
+    </ClInclude>
     <ClInclude Include="..\Public\Engine_RenderTypes.h">
       <Filter>99.Defines</Filter>
     </ClInclude>
@@ -1150,6 +1159,30 @@
     </None>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="..\Private\LiveXmxPresenter.h">
+      <Filter>02.Utility\03.Renderer</Filter>
+    </ClInclude>
+    <ClCompile Include="..\Private\LiveXmxPresenter.cpp">
+      <Filter>02.Utility\03.Renderer</Filter>
+    </ClCompile>
+    <ClInclude Include="..\Private\LiveFrameInputs.h">
+      <Filter>02.Utility\03.Renderer</Filter>
+    </ClInclude>
+    <ClCompile Include="..\Private\LiveFrameInputs.cpp">
+      <Filter>02.Utility\03.Renderer</Filter>
+    </ClCompile>
+    <CustomBuild Include="..\Bin\ShaderFiles\Shader_LiveFrameMotion.hlsl">
+      <Filter>03.ShaderFiles\01.Deferred</Filter>
+    </CustomBuild>
+    <ClInclude Include="..\Private\DisplayExposureMeter.h">
+      <Filter>02.Utility\03.Renderer</Filter>
+    </ClInclude>
+    <ClCompile Include="..\Private\DisplayExposureMeter.cpp">
+      <Filter>02.Utility\03.Renderer</Filter>
+    </ClCompile>
+    <CustomBuild Include="..\Bin\ShaderFiles\Shader_AutoExposure.hlsl">
+      <Filter>03.ShaderFiles\01.Deferred</Filter>
+    </CustomBuild>
     <ClInclude Include="..\Public\GpuSceneVisibility.h">
       <Filter>02.Utility\03.Renderer</Filter>
     </ClInclude>

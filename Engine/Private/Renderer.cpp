@@ -1,4 +1,6 @@
 #include "Renderer.h"
+#include "DisplayExposureMeter.h"
+#include "TemporalFrameView.h"
 #include "GpuSceneVisibility.h"
 #include "OcclusionCuller.h"
 #include "BlendSortKey.h"
@@ -888,13 +890,16 @@ void CRenderer::Advance_PresentationClock(f32_t fTimeDelta)
 		return;
 
 	/* 위상을 감아 장시간 실행에서도 sine 입력의 float 정밀도 손실을 줄인다. */
+	m_fDisplayDeltaSeconds = fTimeDelta;
 	constexpr f32_t CLOCK_WRAP_SECONDS = 3600.f;
 	m_fPresentationClock = fmodf(
 		m_fPresentationClock + fTimeDelta, CLOCK_WRAP_SECONDS);
 }
 
-HRESULT CRenderer::Draw(const bool staticOcclusionAllowed)
+HRESULT CRenderer::Draw(const bool staticOcclusionAllowed, const DISPLAY_PREVIEW_SETTINGS* displayPreview,
+    ITemporalFrameObserver* frameObserver)
 {
+    ++m_iWorldDrawId;
     m_bPickingDepthCaptured = false;
     // Priority sky and later forward water share this frame clock.
     CMaterial::Reset_SourceCharacterFrame(m_fPresentationClock);
@@ -1045,7 +1050,7 @@ HRESULT CRenderer::Draw(const bool staticOcclusionAllowed)
 	{
 		CProfilerScope scope(pProfiler, "Render.Final");
 		CProfilerGpuScope gpuScope(pProfiler, "Render.Final");
-		hResult = Render_Final();
+		hResult = Render_Final(false, displayPreview);
 	}
 	if (FAILED(hResult))
 		return FailFrame("Render_Final", hResult);
@@ -1057,6 +1062,21 @@ HRESULT CRenderer::Draw(const bool staticOcclusionAllowed)
 	}
 	if (FAILED(hResult))
 		return FailFrame("Render_DisplayOverlays", hResult);
+
+    // 요청한 프레임에서만 현재 backbuffer와 같은 world draw의 G-buffer를 동기적으로 제공한다.
+    if (frameObserver)
+    {
+        auto& game = CGameInstance::Get();
+        ComPtr<ID3D11RenderTargetView> output;
+        m_pContext->OMGetRenderTargets(1, output.GetAddressOf(), nullptr);
+        ComPtr<ID3D11Resource> color, depth;
+        if (output) output->GetResource(color.GetAddressOf());
+        const auto depthView = game.Get_RT_SRV(TEXT("Target_Depth"));
+        if (depthView) depthView->GetResource(depth.GetAddressOf());
+        frameObserver->Observe({m_iWorldDrawId, game.Get_CurrentLevelID(),
+            *game.Get_Transform(D3DTS::VIEW), *game.Get_Transform(D3DTS::PROJ),
+            m_pContext.Get(), color.Get(), depth.Get(), m_fDisplayDeltaSeconds, depthView.Get()});
+    }
 
 	/* UI는 display 공간에서 저작하므로 HDR target 밖에서 그린다. */
 	{
@@ -2825,8 +2845,51 @@ HRESULT CRenderer::Render_BloomPass(const wstring_t& strMRTTag,
 }
 
 /* portrait는 SceneHDR을 직접 읽어 별도로 resolve한다. bloom·재질 debug를 제외하고 배경을 투명하게 남기는 pass를 사용한다. */
-HRESULT CRenderer::Render_Final(bool_t bPortrait)
+HRESULT CRenderer::Render_Final(bool_t bPortrait, const DISPLAY_PREVIEW_SETTINGS* displayPreview)
 {
+    // 월드 draw의 지역 복사본만 조정한다. 잘못된 후보와 초상화는 원래 장면으로 렌더한다.
+    const bool preview = !bPortrait && displayPreview && displayPreview->IsValid();
+    const auto& quality = m_RenderQualitySettings;
+    float exposure = quality.fExposure;
+    float4_t bloomTint = quality.vBloomTint;
+    uint32_t displayEnabled = preview ? 1u : 0u;
+    ComPtr<ID3D11ShaderResourceView> adaptedEV;
+    if (!bPortrait)
+    {
+        if (preview && displayPreview->AutoExposure)
+        {
+            if (!m_DisplayMeter) m_DisplayMeter = std::make_unique<CDisplayExposureMeter>();
+            m_DisplayMeterStatus = m_DisplayMeter->Update(m_pDevice.Get(), m_pContext.Get(),
+                m_pScenePostSRVs[m_iScenePostFinalTarget].Get(), *displayPreview, m_fDisplayDeltaSeconds);
+            if (SUCCEEDED(m_DisplayMeterStatus))
+            {
+                adaptedEV = m_DisplayMeter->Exposure();
+                displayEnabled |= 2u;
+            }
+        }
+        else
+        {
+            m_DisplayMeter.reset();
+            m_DisplayMeterStatus = S_FALSE;
+        }
+    }
+    if (FAILED(m_pShader->Bind_Texture("g_DisplayAdaptedEV", adaptedEV))) return E_FAIL;
+    if (FAILED(m_pShader->Bind_RawValue("g_iDisplayPreview", &displayEnabled, sizeof(displayEnabled)))) return E_FAIL;
+    if (preview)
+    {
+        const auto& look = *displayPreview;
+        exposure *= std::exp2(look.ExposureEV);
+        bloomTint.x *= look.BloomGain;
+        bloomTint.y *= look.BloomGain;
+        bloomTint.z *= look.BloomGain;
+        const float4_t grading{look.Shadows, look.Highlights, look.Contrast, look.Saturation};
+        const float4_t lens{look.Sharpening, look.ChromaticPixels, look.Vignette, look.FilmGrain};
+        const float2_t highlightsAndTime{look.HighlightSaturation, m_fPresentationClock};
+        if (FAILED(m_pShader->Bind_RawValue("g_vDisplayGrade", &grading, sizeof(grading))) ||
+            FAILED(m_pShader->Bind_RawValue("g_vDisplayLens", &lens, sizeof(lens))) ||
+            FAILED(m_pShader->Bind_RawValue("g_vDisplayHighlightTime", &highlightsAndTime, sizeof(highlightsAndTime))))
+            return E_FAIL;
+    }
 	const uint32_t portrait = bPortrait ? 1u : 0u;
 	if (FAILED(m_pShader->Bind_RawValue("g_iPortraitCapture", &portrait, sizeof(portrait)))) return E_FAIL;
 	const uint32_t materialView = bPortrait ? 0u :
@@ -2867,8 +2930,7 @@ HRESULT CRenderer::Render_Final(bool_t bPortrait)
 	if (FAILED(m_pShader->Bind_RawValue(
 			"g_iBloomEnabled", &iBloomEnabled, sizeof(iBloomEnabled))) ||
 		FAILED(m_pShader->Bind_RawValue(
-			"g_fToneMapExposure", &m_RenderQualitySettings.fExposure,
-			sizeof(m_RenderQualitySettings.fExposure))) ||
+			"g_fToneMapExposure", &exposure, sizeof(exposure))) ||
 		FAILED(m_pShader->Bind_RawValue(
 			"g_fToneMapWhitePoint", &m_RenderQualitySettings.fWhitePoint,
 			sizeof(m_RenderQualitySettings.fWhitePoint))) ||
@@ -2876,8 +2938,7 @@ HRESULT CRenderer::Render_Final(bool_t bPortrait)
 			"g_fToneMapGamma", &m_RenderQualitySettings.fGamma,
 			sizeof(m_RenderQualitySettings.fGamma))) ||
 		FAILED(m_pShader->Bind_RawValue(
-			"g_vSceneBloomTint", &m_RenderQualitySettings.vBloomTint,
-			sizeof(m_RenderQualitySettings.vBloomTint))) ||
+			"g_vSceneBloomTint", &bloomTint, sizeof(bloomTint))) ||
 		FAILED(m_pShader->Bind_RawValue(
 			"g_fSceneDesaturation", &m_RenderQualitySettings.fSceneDesaturation,
 			sizeof(m_RenderQualitySettings.fSceneDesaturation))) ||

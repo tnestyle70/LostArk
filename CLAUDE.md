@@ -267,6 +267,16 @@ Loader worker에서 호출되는 shader/model/navigation/camera/character/part/V
 
 품질·scene/region 정본은 `Data/Rendering/Authored/RenderingProfiles.json`이다. 베른의 기본 진입 프로필 `scene.bern.neutral-day.v1`은 `fog.enabled=false`가 정본이며 지역 안개도 이 scene gate를 따른다. 날짜 기준 복원이나 병합 후에도 OFF를 유지한다. 쿠크의 실제 base는 `scene.koukusaydon.g1.base.v1`이며 그 `qualityOverride`는 패턴 scene 전환에도 유지된다. source 비교 profile이나 region override를 수정할 때도 같은 팀장 저장값을 보존한다. `Tools/RenderingPipeline/Publish-RenderingProfiles.ps1 -Mode Publish`만 `Client/Bin/DataFiles/Rendering/RenderingProfiles.runtime.json`을 생성한다. 생성물을 수동 편집하거나 효과 수정에 무관한 렌더링 재설정을 끼워 넣지 않는다. 실행 중 draft·사용자 video 설정과 게시 파일은 서로 다른 수명이며 게시를 자동 Reload로 설명하지 않는다.
 
+### Debug 렌더링 미리보기와 그래픽 장치 선택
+
+기본 그래픽 장치는 D3D11이다. 같은 PowerShell에서 `$env:LOSTARK_GRAPHICS_BACKEND='d3d11on12'`를 설정한 뒤 Client나 Visual Studio를 실행하면 기존 렌더 호출을 D3D11On12로 제출한다. 기본 경로로 돌아갈 때는 그 셸에서 `Remove-Item Env:LOSTARK_GRAPHICS_BACKEND`를 실행하고 프로세스를 다시 시작한다.
+
+Debug F1 → Rendering Workbench → Display Preview에서 세션 프로필을 선택해 현재 월드의 표시를 비교한다. Basic과 Color Grading은 기존 최종 합성의 노출·블룸 기여·명암·채도·렌즈 효과를 조절한다. Graphics → Meter HDR scene은 HUD 전 SceneHDR에서 로그 휘도를 측정하고 두 적응 시간과 EV 한계를 적용한다. 미리보기는 저작 프로필에 저장하지 않는다.
+
+Debug F1 → World Scene Tool 또는 World Level Tool → Object Details에서 정적 LOD0 삼각형이 있는 모델과 mesh를 고른다. DXR 미리보기는 해당 메시의 1차 광선과 자체 그림자를 추적한다. DLAA와 DLSS Quality는 선택한 정적 메시를 독립 디바이스에서 평가한다. 선택형 NGX 미리보기를 처음 준비하는 PC는 NVIDIA 공식 DLSS SDK의 x64 Windows 릴리스와 `Tools/RenderingPipeline/NgxModelPreview/Install-NgxModelPreview.ps1 -SdkRoot <SDK 경로>`를 사용한다.
+
+Display Preview → Graphics → Capture frame pair는 표시 UI 직전 월드의 연속 두 프레임에서 색·깊이·카메라 행렬을 기록한다. XMX 리플레이는 해당 캡처나 등록한 정적 모델 표본을 입력으로 받아 생성 프레임을 디스크에서 비교한다. 일반 D3D11의 Present는 실제 렌더링한 프레임을 표시한다. D3D11On12와 등록된 live provider를 갖춘 NVIDIA PC에서는 Debug Display Preview 또는 Release F1 Optimization Benchmark의 Live frame generation (XMX)에서 2~6배를 선택한다. 플레이 월드의 HUD 전 색·깊이·현재→이전 모션과 최종 UI 포함 색이 입력이다. 장면 전환·카메라 컷·resize 시 이력을 끊고 큐가 밀리면 여분의 중간 Present를 생략한다. 이 값은 세션에만 적용되며 서버 tick과 Reflex는 독립이다. 리플레이 설정 및 외부 의존성은 `Tools/RenderingPipeline/XmxReplay/Build-XmxReplay.ps1`과 `Tools/RenderingPipeline/Register-XmxReplay.ps1`를 따른다.
+
 ## 팀 협업 규칙
 
 ### 저장소 · 리소스 배포 정책
