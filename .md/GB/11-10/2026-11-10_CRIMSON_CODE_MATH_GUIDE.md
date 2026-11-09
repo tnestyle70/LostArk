@@ -8,11 +8,15 @@ LostArk 작업 폴더의 `CrimsonDesert`는 이 PC의 D 드라이브 연구 폴�
 
 LostArk에서는 `CMapPlacementRuntime`이 배치와 asset ID를 연결하고 `CModel`이 삼각형 데이터를 제공한다. Object Details는 선택한 정적 메시의 pretransform 적용 LOD0 위치와 인덱스를 읽어 DXR 가속 구조를 만든다. 따라서 메시를 선택해 검사하는 기능은 Server의 인스턴스 위치나 충돌 결과를 수정할 필요가 없다. [배치 소비자](../../../Client/Private/MapPlacementRuntime.cpp) · [모델](../../../Engine/Private/Model.cpp) · [GPU 소비자](../../../Client/Private/WorldSceneDxrPreview.cpp)
 
+같은 구조를 다른 장소에서 찾으려면 `world-placement.sqlite`에서 프리팹 경로나 장면 이름으로 시작한다. LEVELINFO 18,492개와 PALEVEL 24,379개에서 검증한 world/tiled 변환은 2,645,280건이다. 이 중 타입과 원본 프리팹 경로까지 확인한 702,242건이 7,144종을 참조한다. 던전 상자는 LostArk의 기존 변환기로 구운 WModel과 DDS도 있다. `CModel`로 다시 읽은 7개 메시의 삼각형 4,446개를 원본과 대조했다. [배치 조회 SQL](../../../CrimsonDesert/build-26480954/geometry-placement/corpus/배치_전수_읽기.md) · [메시 전수 색인](../../../CrimsonDesert/build-26480954/mesh-inventory/README.ko.md) · [상자 WModel 검증](../../../CrimsonDesert/build-26480954/geometry-placement/lostark-wmodel/README.ko.md)
+
 ## G01 미션과 스킬을 같은 이름으로 추측하지 않기
 
 마르니 저택 퀘스트 키 1000055의 다섯 번째 미션은 1000772다. 이 미션의 실행 스테이지는 1013082이고 보상 집합은 1013668이다. 집합이 아이템 1000547을 최소 100개, 최대 100개 지급하도록 참조한다. 한국어 문자열에서 확인한 이름은 **톱니**다. 이 스테이지의 저장 좌표는 0이다. 다른 스테이지의 유효한 좌표까지 같은 미션의 세계 위치로 붙이면 잘못된 설명이 된다. [키와 원본 필드](../../../CrimsonDesert/build-26480954/gameplay/quest-mission-item-example.json) · [좌표 목록](../../../CrimsonDesert/build-26480954/gameplay/stageinfo-coordinates.tsv)
 
 찌르기는 스킬 10156과 학습 지식 40013이 서로를 참조한다. 입력 맵에서 같은 지식을 통해 기본 왼쪽 Shift + 우클릭과 패드 RB + Y가 연결된다. 스킬의 영상 참조는 5.208초짜리 설명 영상으로 해소된다. 이것으로 스킬 선택과 설명창 재생을 설명할 수 있다. 피해량과 실제 공격 판정 시점은 이 링크만으로 계산할 수 없다. LostArk의 경우 입력 명령을 제출하는 곳과 전투를 실행하는 곳은 Client command sink와 Server GameRoom이다. [입력·영상 근거](../../../CrimsonDesert/build-26480954/gameplay/skill-lunge/skill-input-reference.json) · [명령 인터페이스](../../../Client/Public/PlayerCommandSink.h) · [서버 명령 처리](../../../Server/Private/GameRoom_PlayerCommands.cpp)
+
+미션 스테이지의 명시적 비영점 위치 44,880건은 X/Z 지도로 볼 수 있다. 각 점은 스테이지의 위치 필드 한 건을 뜻한다. 메시 인스턴스를 찾을 때는 앞의 배치 DB를 사용한다. [스테이지 좌표 지도](../../../CrimsonDesert/build-26480954/gameplay/stage-positions.png)
 
 ## G02 어떤 수식이 배포 코드에 남는가
 

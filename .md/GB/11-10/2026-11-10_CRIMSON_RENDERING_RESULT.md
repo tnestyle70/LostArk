@@ -6,6 +6,8 @@ MFG Unlock 1.8.0은 게임의 DLSS-G evaluate 경계에서 프레임 입력과 �
 
 설치본의 배치·메시·게임플레이·UI와 PE·DXIL 분석 결과, 원본·SDK·외부 모드 바이너리 및 프레임 증거는 별도 로컬 연구 폴더에 보존했다. 기능 PR은 이 자료를 재배포하지 않는다.
 
+이 PC의 Steam 빌드 26480954에서 설치 파일 289개의 SHA-256을 원본과 대조한 뒤 물리 설치를 D로 옮겼다. 34개 그룹의 PAZ 200개에서 1,781,825개 가상 파일(170,828,545,034바이트)을 복원했다. 검증한 ZIP의 모든 멤버 경로·길이가 패키지 인덱스와 일치했다. 별도 배치 분석기가 읽은 LEVELINFO·PALEVEL 42,871개의 CRC와 후속 메시 판독 111개의 SHA-256도 최종 ZIP과 대조했다. [설치 이동](../../../CrimsonDesert/build-26480954/move-verification/move-result.json) · [패키지 전수 대조](../../../CrimsonDesert/build-26480954/archive-coverage.json) · [배치 CRC](../../../CrimsonDesert/build-26480954/geometry-placement/corpus/zip-member-crc-final.json) · [메시 후속 검증](../../../CrimsonDesert/build-26480954/mesh-inventory/follow-up/final-zip-verification.json)
+
 ## G01 장치와 표시 옵션
 
 기본 D3D11과 선택형 D3D11On12가 같은 `CGraphic_Device` 장치 선택·Present·resize 계약을 사용한다. Debug F1 Rendering Workbench의 Display Preview는 세션 프로필 다섯 개를 가지고, 현재 월드의 최종 합성에 EV·블룸 기여·명암·채도·샤프닝·색수차·비네트·그레인을 전달한다. HDR 자동 노출은 SceneHDR의 로그 휘도 1,024개 표본을 GPU에서 측정하고, 두 개의 1×1 FP32 리소스에 적응 이력을 보관한다. 노출 범위와 밝아짐·어두워짐 시간은 실제 측광에 쓰인다. 저작 프로필의 Save/Publish에는 이 옵션이 들어가지 않는다.
@@ -39,6 +41,8 @@ RTX 4070에서 성벽 모델의 GPU 이미지를 20px 이동시킨 합성 입력
 ## G05 남은 그래픽 범위
 
 월드 전체의 DLSS-SR/DLAA는 별도 구현이 필요하다. 이 PC에서 NGX Quality/DLAA는 native D3D11 및 D3D12 장치로 실제 evaluate/readback에 성공했다. D3D11On12의 ID3D11Device를 NGX의 D3D11 입구에 전달하면 SuperSampling_Available=0이었다. 월드 SR에는 내부 해상도와 제품 UI 해상도 분리, jittered 월드 투영·unjittered picking, HDR 입력 단계에서의 시간축 이력 관리가 필요하다. 현재 제품의 DLSS/DLAA 및 DXR 가동 범위는 선택한 정적 메시다.
+
+저장한 F1 프레임 쌍은 별도 D3D12 장치에서 NGX로 평가할 수 있다. 베른 SL04의 실제 배치 12개와 WModel 기하 18,914면에 원래 TRS와 0.01 preScale을 적용해 두 시점의 색과 깊이를 렌더했다. 단순화한 재질로 만든 이 표본에서 RTX 4070의 DLAA(640×360)와 DLSS Quality(640×360 → 960×540)가 각각 두 장을 평가했고 FP16 픽셀을 읽었다. 별도로 카메라 컷 시 이력 reset을 확인했다. 플레이 중 실시간 월드 SR과 사용자가 직접 녹화한 장면의 화질은 검증 범위 밖이다. [캡처 재평가 명령](../../../Tools/RenderingPipeline/NgxModelPreview/README.md) · [베른 표본과 GPU 결과](../../../CrimsonDesert/LostArkTemporal/Bern-SL04-NGX-replay.png) · [검증 수치](../../../CrimsonDesert/LostArkTemporal/Bern-SL04-NGX-replay-receipt.json)
 
 첨부 #3의 DLSS-NR은 공개 Streamline 2.14.16과 RTX 4070에서 feature ID 1004가 eErrorFeatureMissing(31)였다. 같은 장치에서 SR 조회는 성공했다. 스크린샷에 등장한 NR 디테일 조정과 driver preset, 환경별 식생·하늘·날씨 셰이더를 월드에 동일한 조절기로 노출하지 않았다. [실측과 릴리스 목록](../../../CrimsonDesert/build-26480954/render-options/dlss-nr/NR_공식SDK_검증.md)
 
