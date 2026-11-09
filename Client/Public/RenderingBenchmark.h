@@ -3,6 +3,10 @@
 #include "Client_Defines.h"
 #include "Profiler.h"
 #include "Engine_RenderTypes.h"
+#include "DisplayPreviewSettings.h"
+#ifdef _DEBUG
+#include "TemporalFrameView.h"
+#endif
 #include "RenderingProfileService.h"
 #include "ProfilerCaptureIO.h"
 
@@ -71,6 +75,9 @@ struct RENDERING_BENCHMARK_RUN final
    that were active. Session A/B and bounded one-field sweeps preserve authored
    settings; legacy material-mode captures share the same sample/result path. */
 class CRenderingBenchmark final
+#ifdef _DEBUG
+    : private Engine::ITemporalFrameObserver
+#endif
 {
 public:
 	[[nodiscard]] bool_t Is_Capturing() const noexcept { return m_bCapturing; }
@@ -81,6 +88,20 @@ public:
     void Render_QuickComparison(CRenderingProfileService& profiles);
     void Render_OptimizationSection(CRenderingProfileService& profiles);
     void Set_DeviceInfo(ID3D11Device* device);
+#ifdef _DEBUG
+    // 이전 UI 제출값을 이번 월드 draw에 한 번 빌린다. 탭을 떠나면 추가 제출이 멈춘다.
+    const Engine::DISPLAY_PREVIEW_SETTINGS* Consume_DisplayPreview(const CRenderingProfileService& profiles);
+    void Render_DisplayPreview(const CRenderingProfileService& profiles);
+    Engine::ITemporalFrameObserver* Get_TemporalObserver(const CRenderingProfileService& profiles);
+private:
+    void Render_XmxReplay();
+    void Start_XmxReplay();
+    void Close_XmxProcess() noexcept;
+    void Start_TemporalCapture(const CRenderingProfileService& profiles);
+    void Cancel_TemporalCapture(const char* reason) noexcept;
+    void Observe(const Engine::TEMPORAL_FRAME_VIEW& frame) noexcept override;
+public:
+#endif
     void Shutdown(CRenderingProfileService& profiles);
 	bool_t Begin(
 		Engine::CProfiler* pProfiler,
@@ -167,6 +188,21 @@ private:
     bool m_bDeviceInfoValid = false, m_bToolVisible = true;
     uint32_t m_DeviceCreationFlags = 0;
     string m_AdapterName, m_RawSavePath;
+#ifdef _DEBUG
+    std::filesystem::path m_TemporalStaging, m_TemporalDestination;
+    string m_TemporalStatus, m_XmxStatus;
+    std::filesystem::path m_LastTemporalPair, m_XmxPending, m_XmxResult;
+    HANDLE m_XmxProcess = nullptr;
+    int m_iXmxMultiplier = 4, m_iXmxSubmitted = 0, m_iXmxResultMultiplier = 0, m_iXmxSelectedFrame = 1;
+    bool m_bXmxUseSample = false;
+    uint64_t m_iTemporalProfileOwner = 0, m_iTemporalFirstFrame = 0;
+    uint32_t m_iTemporalLevel = 0, m_iTemporalWidth = 0, m_iTemporalHeight = 0;
+    std::array<Engine::DISPLAY_PREVIEW_SETTINGS, 5> m_DisplayProfiles{};
+    int m_iDisplayProfile = 0;
+    bool m_bDisplayPreviewEnabled = false, m_bDisplayPreviewSubmitted = false;
+    uint64_t m_iDisplayPreviewOwner = 0;
+    string m_DisplayBackend = "Unavailable", m_DxrTier = "Unavailable";
+#endif
     CProfilerCaptureExporter m_RawExporter;
     FProfilerCaptureContext m_OptimizationCaptureContext;
 	bool_t m_bCapturing = false;

@@ -7,6 +7,9 @@
 
 NS_BEGIN(Engine)
 
+struct DISPLAY_PREVIEW_SETTINGS;
+class ITemporalFrameObserver;
+
 // MainApp이 초기화·갱신·종료를 요청하는 엔진 관리 창구다. Level·원형·객체·렌더링 관리자를 소유한다.
 // Object_Manager는 Level별 Layer와 복제 객체를, Prototype_Manager는 복제할 원형을 보관한다.
 // 종료 때는 Level·로더가 사용하던 서비스보다 먼저 정리되도록 순서를 묶는다.
@@ -39,10 +42,21 @@ public:
 	HRESULT Render_Begin(const float4_t* pClearColor);
 	// 세션 설정을 바꾸지 않고 이번 프레임의 정적 occlusion 사용만 요청한다.
 	HRESULT Render(bool staticOcclusionAllowed = false);
+	// 동기 월드 draw 동안만 옵션을 빌린다. 제품 UI와 초상화는 기존 표시 계약을 사용한다.
+	HRESULT Render(bool staticOcclusionAllowed, const DISPLAY_PREVIEW_SETTINGS* displayPreview,
+		ITemporalFrameObserver* frameObserver = nullptr, bool allowLiveGeneration = false);
 	HRESULT Render_End();
 	HRESULT Clear_Resources(uint32_t iClearLevelID);
 
 public: /* For.Graphic_Device */
+    // 세션 단위 선택이다. 1은 원본만, 2~6은 실제 월드 draw 사이의 XMX 표시 배수다.
+    bool Supports_LiveXmx() const;
+    HRESULT Set_LiveXmxMultiplier(uint32_t multiplier);
+    uint32_t Get_LiveXmxMultiplier() const { return m_LiveXmxMultiplier; }
+    const char* Get_LiveXmxStatus() const;
+    uint32_t Get_LastLiveXmxPresentCount() const;
+    // 실제 월드 draw와 DXGI에 성공적으로 제출한 표시 횟수를 동일한 단조 시계 구간으로 센다.
+    bool Get_LiveXmxRates(float& renderedPerSecond, float& submittedPerSecond) const;
 
 public: /* For.Input_Device */
 	int8_t	Get_DIKeyState(uint8_t byKeyID);
@@ -126,6 +140,7 @@ public: /* Renderer */
     void Request_SceneEnvironmentReplacement();
     bool_t Is_SceneEnvironmentReplaced() const;
 	HRESULT Refresh_SceneColorSnapshot();
+	HRESULT Get_DisplayExposureStatus() const;
 	RENDER_QUALITY_SETTINGS Get_RenderQualitySettings() const;
     MAP_VISIBILITY_SETTINGS Get_MapVisibilitySettings() const;
     HRESULT Apply_MapVisibilitySettings(const MAP_VISIBILITY_SETTINGS& settings);
@@ -233,6 +248,13 @@ public: /* For.Physics */
 
 private:
 	unique_ptr<class CTimer_Manager>		m_pTimer_Manager = { nullptr };
+    void Reset_LiveXmxRates() noexcept;
+    uint32_t m_LiveXmxMultiplier = 1;
+    bool m_CountLiveWorld = false;
+    double m_LiveRateStart = 0.0;
+    uint32_t m_LiveRateDraws = 0, m_LiveRatePresents = 0;
+    float m_LiveRenderedRate = 0.f, m_LiveSubmittedRate = 0.f;
+    unique_ptr<class CLiveFrameInputs> m_LiveFrameInputs;
 	unique_ptr<class CGraphic_Device>		m_pGraphic_Device = { nullptr };
 	unique_ptr<class CInput_Device>			m_pInput_Device = { nullptr };
 #ifdef _WIN64

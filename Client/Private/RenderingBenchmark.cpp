@@ -22,6 +22,10 @@
 #include <locale>
 #include <cstdio>
 #include <dxgi.h>
+#ifdef _DEBUG
+#include <d3d12.h>
+#include <d3d11on12.h>
+#endif
 
 namespace
 {
@@ -577,6 +581,25 @@ namespace
 void Client::CRenderingBenchmark::Set_DeviceInfo(ID3D11Device* device)
 {
     m_bDeviceInfoValid=false; m_DeviceCreationFlags=0; m_AdapterName="unavailable";
+#ifdef _DEBUG
+    m_DisplayBackend = device ? "Direct3D 11" : "Unavailable";
+    m_DxrTier = "No active D3D12 device";
+    Microsoft::WRL::ComPtr<ID3D11On12Device1> bridge;
+    if (device && SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(bridge.GetAddressOf()))))
+    {
+        m_DisplayBackend = "Direct3D 11 on 12";
+        m_DxrTier = "Query unavailable";
+        Microsoft::WRL::ComPtr<ID3D12Device> underlying;
+        D3D12_FEATURE_DATA_D3D12_OPTIONS5 caps{};
+        if (SUCCEEDED(bridge->GetD3D12Device(IID_PPV_ARGS(underlying.GetAddressOf()))) &&
+            SUCCEEDED(underlying->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &caps, sizeof(caps))))
+        {
+            if (caps.RaytracingTier >= D3D12_RAYTRACING_TIER_1_1) m_DxrTier = "Tier 1.1";
+            else if (caps.RaytracingTier >= D3D12_RAYTRACING_TIER_1_0) m_DxrTier = "Tier 1.0";
+            else m_DxrTier = "Unsupported";
+        }
+    }
+#endif
     if(!device) return;
     m_DeviceCreationFlags=device->GetCreationFlags();
     Microsoft::WRL::ComPtr<IDXGIDevice> dxgi;
@@ -591,8 +614,140 @@ void Client::CRenderingBenchmark::Set_DeviceInfo(ID3D11Device* device)
     }
 }
 
+namespace
+{
+    void DrawLiveFrameGeneration()
+    {
+        if (!ImGui::CollapsingHeader("Live frame generation (XMX)")) return;
+        auto& game = Engine::CGameInstance::Get();
+        const bool supported = game.Supports_LiveXmx();
+        ImGui::BeginDisabled(!supported);
+        int mode = static_cast<int>(game.Get_LiveXmxMultiplier())-1;
+        const char* modes[] = {"Off", "2x", "3x", "4x", "5x", "6x"};
+        if (ImGui::Combo("Presentation multiplier", &mode, modes, IM_ARRAYSIZE(modes)))
+            (void)game.Set_LiveXmxMultiplier(static_cast<uint32_t>(mode+1));
+        ImGui::EndDisabled();
+        if (!supported)
+            ImGui::TextWrapped("Requires a compatible NVIDIA adapter and LOSTARK_GRAPHICS_BACKEND=d3d11on12 at startup.");
+        else
+        {
+            ImGui::TextWrapped("%s",game.Get_LiveXmxStatus());
+            ImGui::Text("Last world frame: %u DXGI presents",game.Get_LastLiveXmxPresentCount());
+            float rendered = 0.f, submitted = 0.f;
+            if (game.Get_LiveXmxRates(rendered, submitted))
+                ImGui::Text("%.1f rendered/s | %.1f submitted presents/s", rendered, submitted);
+            ImGui::TextDisabled("Motion uses camera reprojection and image matching.");
+        }
+    }
+}
+
+#ifdef _DEBUG
+// 월드 draw와 ImGui는 같은 메인 스레드다. renderer는 이 주소를 저장하지 않으며
+// 다음 draw에 다시 쓰려면 현재 탭이 다시 제출해야 한다. 소유 장면 전환은 즉시 무효화한다.
+const Engine::DISPLAY_PREVIEW_SETTINGS* Client::CRenderingBenchmark::Consume_DisplayPreview(
+    const CRenderingProfileService& profiles)
+{
+    const bool submitted = m_bDisplayPreviewSubmitted;
+    m_bDisplayPreviewSubmitted = false;
+    if (m_iDisplayPreviewOwner != profiles.Get_ProfileGeneration() || !m_bToolVisible)
+        m_bDisplayPreviewEnabled = false;
+    if (!submitted || !m_bDisplayPreviewEnabled || m_bCapturing || m_bExperimentActive)
+        return nullptr;
+    auto& look = m_DisplayProfiles[m_iDisplayProfile];
+    look.SceneGeneration = profiles.Get_ProfileGeneration();
+    look.ProfileSlot = static_cast<uint32_t>(m_iDisplayProfile);
+    return &look;
+}
+
+// 각 프로필은 이 프로세스의 비교용 입력이다. authored profile·region·Video 옵션에는 쓰지 않는다.
+void Client::CRenderingBenchmark::Render_DisplayPreview(const CRenderingProfileService& profiles)
+{
+    DrawLiveFrameGeneration();
+    ImGui::Combo("Profile", &m_iDisplayProfile, "Profile #1\0Profile #2\0Profile #3\0Profile #4\0Profile #5\0");
+    const bool occupied = m_bCapturing || m_bExperimentActive || m_bPixelDiagnosticsActive ||
+        profiles.Get_ComparisonOptions().bActive;
+    ImGui::BeginDisabled(occupied);
+    ImGui::Checkbox("Apply to world", &m_bDisplayPreviewEnabled);
+    ImGui::SameLine();
+    auto& look = m_DisplayProfiles[m_iDisplayProfile];
+    if (ImGui::Button("Reset profile")) look = {};
+    if (occupied) ImGui::TextWrapped("End the current capture or comparison to preview this profile.");
+    m_iDisplayPreviewOwner = profiles.Get_ProfileGeneration();
+    m_bDisplayPreviewSubmitted = !occupied && m_bDisplayPreviewEnabled;
+    if (ImGui::BeginTabBar("DisplayPreviewModes"))
+    {
+        const auto slider = [](const char* label, float& value, float low, float high, const char* format = "%.2f")
+        { ImGui::SliderFloat(label, &value, low, high, format, ImGuiSliderFlags_AlwaysClamp); };
+        if (ImGui::BeginTabItem("Basic"))
+        {
+            ImGui::SeparatorText("Tone Mapping");
+            slider("Exposure", look.ExposureEV, -3.f, 3.f, "%+.2f EV");
+            const auto quality = Engine::CGameInstance::Get().Get_RenderQualitySettings();
+            ImGui::BeginDisabled(!quality.bBloomEnabled);
+            slider("Bloom Strength", look.BloomGain, 0.f, 2.f, "%.2fx");
+            ImGui::EndDisabled();
+            if (!quality.bBloomEnabled) ImGui::TextDisabled("Bloom is off in the active scene.");
+            ImGui::SeparatorText("Post Processing");
+            slider("Film Grain", look.FilmGrain, 0.f, 1.f);
+            slider("Chromatic Aberration", look.ChromaticPixels, 0.f, 4.f, "%.2f px");
+            slider("Vignette", look.Vignette, 0.f, 1.f);
+            slider("Sharpening", look.Sharpening, 0.f, 1.f);
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Color Grading"))
+        {
+            slider("Highlights", look.Highlights, -1.f, 1.f);
+            slider("Shadows", look.Shadows, -1.f, 1.f);
+            slider("Contrast", look.Contrast, 0.f, 2.f);
+            slider("Saturation", look.Saturation, 0.f, 2.f);
+            slider("Highlight Saturation", look.HighlightSaturation, 0.f, 2.f);
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Graphics"))
+        {
+            const auto quality = Engine::CGameInstance::Get().Get_RenderQualitySettings();
+            ImGui::SeparatorText("Auto Exposure");
+            ImGui::Checkbox("Meter HDR scene", &look.AutoExposure);
+            ImGui::BeginDisabled(!look.AutoExposure);
+            slider("Minimum exposure", look.MinEV, -8.f, look.MaxEV, "%+.2f EV");
+            slider("Maximum exposure", look.MaxEV, look.MinEV, 8.f, "%+.2f EV");
+            slider("Brighten adaptation time", look.BrightenSeconds, 0.02f, 8.f, "%.2f s");
+            slider("Darken adaptation time", look.DarkenSeconds, 0.02f, 8.f, "%.2f s");
+            ImGui::EndDisabled();
+            if (look.AutoExposure)
+            {
+                const HRESULT meter = Engine::CGameInstance::Get().Get_DisplayExposureStatus();
+                if (FAILED(meter)) ImGui::Text("HDR meter unavailable (0x%08lX)", static_cast<unsigned long>(meter));
+            }
+            ImGui::SeparatorText("Graphics device");
+            ImGui::TextWrapped("Adapter: %s", m_AdapterName.c_str());
+            ImGui::Text("Active backend: %s", m_DisplayBackend.c_str());
+            ImGui::Text("DXR device capability: %s", m_DxrTier.c_str());
+            ImGui::Text("Tone mapping: %s", quality.SourcePostProcess.bEnabled ? "Source curve + grading LUT" : "Hable");
+            ImGui::Text("FXAA: %s | SSAO: %s", quality.bFXAAEnabled ? "On" : "Off", quality.bSSAOEnabled ? "On" : "Off");
+            ImGui::Text("Screen-space GI: %s | SSR: %s", quality.bSSGIEnabled ? "On" : "Off", quality.bSSREnabled ? "On" : "Off");
+            ImGui::TextWrapped("World DLSS SR/RR and Reflex are unavailable. XMX presentation is controlled above.");
+            ImGui::SeparatorText("Temporal Inputs");
+            ImGui::TextWrapped("Capture two consecutive world frames before HUD drawing, with packed depth and camera matrices.");
+            ImGui::BeginDisabled(!m_TemporalStaging.empty());
+            if (ImGui::Button("Capture frame pair")) Start_TemporalCapture(profiles);
+            ImGui::EndDisabled();
+            if (!m_TemporalStatus.empty()) ImGui::TextWrapped("%s", m_TemporalStatus.c_str());
+            Render_XmxReplay();
+            ImGui::EndTabItem();
+        }
+        ImGui::EndTabBar();
+    }
+    ImGui::EndDisabled();
+}
+#endif
+
 void Client::CRenderingBenchmark::Shutdown(CRenderingProfileService& profiles)
 {
+#ifdef _DEBUG
+    Cancel_TemporalCapture("Capture cancelled on shutdown.");
+    Close_XmxProcess();
+#endif
     m_bKeepOptimizationHidden=false;
     Update_RestorationPreview(profiles,false);
     if(m_bCapturing || m_bSequence) Cancel_Capture("Benchmark shutdown; completed evidence retained.");
@@ -726,6 +881,9 @@ bool_t Client::CRenderingBenchmark::Prepare_OptimizationPair(size_t recipeIndex,
 
 void Client::CRenderingBenchmark::Render_OptimizationSection(CRenderingProfileService& profiles)
 {
+#ifndef _DEBUG
+    DrawLiveFrameGeneration();
+#endif
     auto& game=Engine::CGameInstance::Get();
     const bool busy=m_bCapturing || m_bSequence || m_RawExporter.IsSaving();
     const auto original=m_bExperimentActive?m_ExperimentOriginal:CRenderingProfileService::Read_ExperimentValues();

@@ -4274,7 +4274,20 @@ HRESULT CMainApp::Render()
 		Engine::CProfilerScope cpuPhaseScope(CGameInstance::Get().Get_Profiler(), "Render.World");
 		// 이름표·말풍선 같은 Level 글자는 WORLD layer로 처리해 제품 UI 표면 아래에서 가려지게 한다.
 		CUITextOcclusion::Get().Apply(UI_TEXT_LAYER::WORLD);
-		hWorldResult = CGameInstance::Get().Render(CGameInstance::Get().Get_CurrentLevelID() == ETOUI(LEVEL::BERN));
+		const Engine::DISPLAY_PREVIEW_SETTINGS* displayPreview = nullptr;
+        Engine::ITemporalFrameObserver* frameObserver = nullptr;
+#ifdef _DEBUG
+        if (m_pRenderingBenchmark)
+        {
+            displayPreview = m_pRenderingBenchmark->Consume_DisplayPreview(m_RenderingProfiles);
+            frameObserver = m_pRenderingBenchmark->Get_TemporalObserver(m_RenderingProfiles);
+        }
+#endif
+        const auto level = static_cast<LEVEL>(CGameInstance::Get().Get_CurrentLevelID());
+        const bool playableWorld = level == LEVEL::CHARACTER_SELECT || level == LEVEL::BERN ||
+            level == LEVEL::VALTAN_ARENA || level == LEVEL::KOUKUSAYDON_ARENA ||
+            level == LEVEL::DEVELOPMENT || level == LEVEL::MAHARAKA;
+        hWorldResult = CGameInstance::Get().Render(level == LEVEL::BERN, displayPreview, frameObserver, playableWorld);
 	}
 	if (m_pProfilerTool) m_pProfilerTool->End_CutsceneDiagnosticFrame(SUCCEEDED(hWorldResult));
 	if (FAILED(hWorldResult))
@@ -11298,7 +11311,7 @@ HRESULT CMainApp::EnsureDebugTool(const DEBUG_TOOL eTool, const bool_t bShowWind
 		break;
 #ifdef _DEBUG
     case DEBUG_TOOL::WORLD_SCENE:
-        if (!m_pWorldSceneTool) m_pWorldSceneTool = make_unique<CWorldSceneTool>();
+        if (!m_pWorldSceneTool) m_pWorldSceneTool = make_unique<CWorldSceneTool>(m_pDevice);
         m_pWorldSceneTool->Open();
         break;
 	case DEBUG_TOOL::WORLD_LEVEL:
@@ -15124,6 +15137,11 @@ void CMainApp::RenderRenderingWorkbench()
             if(ImGui::BeginTabItem("Restoration"))
             {
                 if(m_pRenderingBenchmark) m_pRenderingBenchmark->Render_PresentationSection(m_RenderingProfiles);
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem("Display Preview"))
+            {
+                if (m_pRenderingBenchmark) m_pRenderingBenchmark->Render_DisplayPreview(m_RenderingProfiles);
                 ImGui::EndTabItem();
             }
             if(ImGui::BeginTabItem("Technique A/B"))

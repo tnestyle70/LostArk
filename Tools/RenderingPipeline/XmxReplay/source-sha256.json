@@ -1,0 +1,17 @@
+{
+  "backend_selection.hpp": "c2e5f99245f1e165c0211701cc6df01311a3f4f53ce825e8e0ab945aa19607b9",
+  "config_store.hpp": "e506b0d9d2663aa64ea3db182001d85ba2726a59f4b6469bd672ea57efc17c67",
+  "xemfg/vendor/generate_xess_shaders.py": "c11c85c32e6b8ac5b637491d14ed1fcd97574f332255d733a23ed948e885a62d",
+  "xemfg/vendor/host_unlock.cpp": "002557bdaaed6ac3ef341c5b0a8f210cc54ff0a819fcf8b64464bc1a00822e83",
+  "xemfg/vendor/host_unlock.h": "8ea2d0e3dd5dd9c3a1eaa4cbce6c0eeb3b98252992895166edb3a3088f30b3bb",
+  "xemfg/vendor/port/model_port.h": "605bb9484ebdafe98b64544effcb24ede27492890e560789b78f3fb99ab15f6b",
+  "xemfg/vendor/port/port_support.h": "8c5e5e3d2958fa59af885b20259019e96c35ce79d1d8496f69fe6d778128ba33",
+  "xemfg/vendor/port/shader_port.h": "0f7111e0205c202dd047c09f16df2348aa3ce5f1fa50ab2a3da9d49bf9262a4c",
+  "xemfg/vendor/runtime_layout.generated.h": "c8fc3211b5ec57a2a1eda47001f5ff305b540d808c79cc73753a298516cee284",
+  "xemfg/vendor/runtime_layout.h": "f842e1f63491399aa389909bf0066235cd2826adbc8b05c84df5f5595eb8ead6",
+  "xemfg/vendor/runtime_payload.cpp": "a40820ad9b85eb3f6c3c2d8db027228e6ea5c64954a641f8f59556f8321a0cac",
+  "xemfg/vendor/runtime_payload.h": "719bf7960b2471fbc6e25b3d215d6f1f1cd7735fcb1cb9485eb187a87cf5d786",
+  "xemfg/vendor/sha256_util.h": "c8de2b37ccb6a3d1053ff265128f93d880b3c3dea58d8819825c1c2675cedf9c",
+  "xemfg/vendor/xess_mod.h": "f2e839ee553de7ba5765cde9dd70bad0c08769a2feb3802fa4d9cd3aae397735",
+  "xmx_generator.hpp": "5a0a643f9b231da27b4b9f1081bede8b5cf4c330fbe465dbcc6a91cbab4348df"
+}

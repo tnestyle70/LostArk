@@ -6,16 +6,70 @@
 #include "GameInstance.h"
 // GPU 선호도 순으로 하드웨어 adapter를 조회하는 IDXGIFactory6를 사용한다.
 #include <dxgi1_6.h>
+#include <d3d12.h>
+#include <d3d11on12.h>
+#include "LiveXmxPresenter.h"
 
 #pragma comment(lib, "dxgi.lib")
+#pragma comment(lib, "d3d12.lib")
 
 namespace
 {
+    // 장치 생성 시 한 번 읽는 개인 실행 옵션이다. WARP를 명시한 하네스는 해당 경로를 그대로 사용한다.
+    // 잘못된 이름으로 실행해도 원래 요청과 다른 백엔드에서 측정을 계속하지 않도록 실패를 전달한다.
+    HRESULT SelectHardwareBackend(bool& useD3D11On12)
+    {
+        wchar_t name[32]{};
+        SetLastError(ERROR_SUCCESS);
+        const DWORD length = GetEnvironmentVariableW(L"LOSTARK_GRAPHICS_BACKEND", name, _countof(name));
+        if (length == 0u)
+        {
+            const DWORD error = GetLastError();
+            return error == ERROR_ENVVAR_NOT_FOUND || error == ERROR_SUCCESS ? S_OK : HRESULT_FROM_WIN32(error);
+        }
+        if (length < _countof(name) && _wcsicmp(name, L"d3d11") == 0)
+            return S_OK;
+        if (length < _countof(name) && _wcsicmp(name, L"d3d11on12") == 0)
+        {
+            useD3D11On12 = true;
+            return S_OK;
+        }
+        return E_INVALIDARG;
+    }
+
+    // Engine의 기존 장치와 immediate context 계약은 D3D11On12가 제공한다. Direct queue가 실제 D3D12
+    // 명령을 실행하며 매핑 계층이 장치/큐 참조를 유지해 호출 이후에도 같은 GPU에서 작업을 제출한다.
+    HRESULT CreateHardwareDevice(IDXGIAdapter* adapter, bool useD3D11On12, UINT flags,
+        ComPtr<ID3D11Device>& device, D3D_FEATURE_LEVEL& featureLevel, ComPtr<ID3D11DeviceContext>& context,
+        ComPtr<ID3D12CommandQueue>& outQueue)
+    {
+        if (!useD3D11On12)
+            return D3D11CreateDevice(adapter, adapter ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE,
+                nullptr, flags, nullptr, 0u, D3D11_SDK_VERSION, device.GetAddressOf(), &featureLevel,
+                context.GetAddressOf());
+
+        ComPtr<ID3D12Device> device12;
+        HRESULT result = D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(device12.GetAddressOf()));
+        if (FAILED(result))
+            return result;
+        D3D12_COMMAND_QUEUE_DESC queueDesc{};
+        queueDesc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
+        ComPtr<ID3D12CommandQueue> queue;
+        result = device12->CreateCommandQueue(&queueDesc, IID_PPV_ARGS(queue.GetAddressOf()));
+        if (FAILED(result))
+            return result;
+        IUnknown* queues[] = { queue.Get() };
+        result = D3D11On12CreateDevice(device12.Get(), flags, nullptr, 0u, queues, 1u, 0u,
+            device.GetAddressOf(), context.GetAddressOf(), &featureLevel);
+        if (SUCCEEDED(result)) outQueue = std::move(queue);
+        return result;
+    }
+
     // 하드웨어 생성 요청에서 고성능 adapter부터 시도한다.
     // 선호 adapter 순회에서는 후보 device/context 생성이 성공한 경우에만 출력 ComPtr를 교체한다.
     // 마지막 기본 하드웨어 생성은 출력 인자를 API에 직접 전달한다.
-    HRESULT CreatePreferredHardwareDevice(UINT flags, ComPtr<ID3D11Device>& device,
-        D3D_FEATURE_LEVEL& featureLevel, ComPtr<ID3D11DeviceContext>& context)
+    HRESULT CreatePreferredHardwareDevice(bool useD3D11On12, UINT flags, ComPtr<ID3D11Device>& device,
+        D3D_FEATURE_LEVEL& featureLevel, ComPtr<ID3D11DeviceContext>& context, ComPtr<ID3D12CommandQueue>& outQueue)
     {
         ComPtr<IDXGIFactory1> factory;
         ComPtr<IDXGIFactory6> preferredFactory;
@@ -35,9 +89,8 @@ namespace
                 ComPtr<ID3D11Device> stagedDevice;
                 ComPtr<ID3D11DeviceContext> stagedContext;
                 D3D_FEATURE_LEVEL stagedLevel{};
-                const HRESULT result = D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN,
-                    nullptr, flags, nullptr, 0u, D3D11_SDK_VERSION,
-                    stagedDevice.GetAddressOf(), &stagedLevel, stagedContext.GetAddressOf());
+                const HRESULT result = CreateHardwareDevice(adapter.Get(), useD3D11On12, flags,
+                    stagedDevice, stagedLevel, stagedContext, outQueue);
                 if (FAILED(result))
                     continue;
                 device = std::move(stagedDevice);
@@ -48,9 +101,7 @@ namespace
         }
         // 선호 adapter를 열지 못하거나 구형 DXGI이면 기본 하드웨어 생성을 시도한다.
         // WARP는 호출자가 명시한 경우에만 사용하며 자동으로 전환하지 않는다.
-        return D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags,
-            nullptr, 0u, D3D11_SDK_VERSION, device.GetAddressOf(), &featureLevel,
-            context.GetAddressOf());
+        return CreateHardwareDevice(nullptr, useD3D11On12, flags, device, featureLevel, context, outQueue);
     }
 }
 
@@ -91,8 +142,15 @@ HRESULT CGraphic_Device::Initialize(HWND hWnd, WINMODE eWinMode, D3D_DRIVER_TYPE
 		return E_INVALIDARG;
 
 	// 일반 하드웨어는 선호 adapter를 사용한다. 명시 WARP 요청은 별도 장치 생성 경로로 처리한다.
+	bool useD3D11On12 = false;
+	if (eDriverType == D3D_DRIVER_TYPE_HARDWARE)
+	{
+		const HRESULT selection = SelectHardwareBackend(useD3D11On12);
+		if (FAILED(selection))
+			return selection;
+	}
 	HRESULT hDeviceResult = eDriverType == D3D_DRIVER_TYPE_HARDWARE ?
-		CreatePreferredHardwareDevice(iFlag, m_pDevice, FeatureLV, m_pDeviceContext) :
+		CreatePreferredHardwareDevice(useD3D11On12, iFlag, m_pDevice, FeatureLV, m_pDeviceContext, m_pInteropQueue) :
 		D3D11CreateDevice(nullptr, eDriverType, 0, iFlag, nullptr, 0,
 			D3D11_SDK_VERSION, &m_pDevice, &FeatureLV, &m_pDeviceContext);
 #ifdef _DEBUG
@@ -107,6 +165,21 @@ HRESULT CGraphic_Device::Initialize(HWND hWnd, WINMODE eWinMode, D3D_DRIVER_TYPE
 #endif
 	if (FAILED(hDeviceResult))
 		return hDeviceResult;
+    if (m_pInteropQueue)
+    {
+        ComPtr<ID3D11On12Device2> interop;
+        ComPtr<IDXGIDevice> dxgi;
+        ComPtr<IDXGIAdapter> adapter;
+        DXGI_ADAPTER_DESC info{};
+        ComPtr<ID3D12Device> gpu;
+        const D3D_FEATURE_LEVEL minimum = D3D_FEATURE_LEVEL_12_0;
+        D3D12_FEATURE_DATA_FEATURE_LEVELS support{1,&minimum,{}};
+        m_bLiveXmxCapable = SUCCEEDED(m_pDevice.As(&interop)) && SUCCEEDED(m_pDevice.As(&dxgi)) &&
+            SUCCEEDED(dxgi->GetAdapter(&adapter)) && SUCCEEDED(adapter->GetDesc(&info)) && info.VendorId == 0x10de &&
+            SUCCEEDED(m_pInteropQueue->GetDevice(IID_PPV_ARGS(&gpu))) &&
+            SUCCEEDED(gpu->CheckFeatureSupport(D3D12_FEATURE_FEATURE_LEVELS, &support, sizeof(support))) &&
+            support.MaxSupportedFeatureLevel >= minimum;
+    }
 
 
 
@@ -116,7 +189,7 @@ HRESULT CGraphic_Device::Initialize(HWND hWnd, WINMODE eWinMode, D3D_DRIVER_TYPE
 
 	/* 스왑체인객체를 생성하였고 생성한 스왑체인 객체가 백버퍼를 내장한다. 백버퍼를 생성하기 위한 ID3D11Texture2D 만든거야. */
 	/* 스왑체인 객체를 만들면서 백버퍼에 해당하는 ID3D11Texture2D객체를 만들어 스왑체인 객체가 내장한다. */
-	if (FAILED(Ready_SwapChain(hWnd, eWinMode, iWinSizeX, iWinSizeY)))
+	if (FAILED(Ready_SwapChain(hWnd, eWinMode, iWinSizeX, iWinSizeY, useD3D11On12)))
 		return E_FAIL;
 
 	/* 스왑체인이 들고 있는 텍스쳐 2D를 가져와서 이를 바탕으로 백버퍼 렌더타겟 뷰를 만든다.*/
@@ -142,6 +215,7 @@ HRESULT CGraphic_Device::Initialize(HWND hWnd, WINMODE eWinMode, D3D_DRIVER_TYPE
 // Render_Begin에서 기본 출력 대상을 재설정한 뒤 지정 RGBA로 색상을 지운다. 입력 포인터는 호출 동안 유효해야 한다.
 HRESULT CGraphic_Device::Clear_BackBuffer_View(const float4_t* pClearColor)
 {
+    if (m_LiveXmx) m_LiveXmx->BeginFrame();
 	if (nullptr == m_pDeviceContext)
 		return E_FAIL;
 
@@ -207,8 +281,25 @@ HRESULT CGraphic_Device::Present()
 	
 	/* 전면 버퍼와 후면 버퍼를 교체하여 후면 버퍼를 전면으로 보여주는 역할을 한다. */
 	/* 후면 버퍼를 직접 화면에 보여줄게. */	
-	return m_pSwapChain->Present(0, 0);	
+	return m_LiveXmx ? m_LiveXmx->Present(m_pSwapChain.Get(),m_pBackBufferRTV.Get()) :
+        m_pSwapChain->Present(0, 0);
 }
+
+// UI 이전의 자원은 Stage가 강한 참조로 보유하고, 성공한 해당 프레임의 Present에서만 소비한다.
+HRESULT CGraphic_Device::Stage_LiveXmx(uint64_t frameId, uint32_t multiplier, bool reset, const XMFLOAT4X4& projection,
+    ID3D11Texture2D* hudless, ID3D11Texture2D* depth, ID3D11Texture2D* motion)
+{
+    if (!m_bLiveXmxCapable) return DXGI_ERROR_UNSUPPORTED;
+    if (!m_LiveXmx) m_LiveXmx = std::make_unique<CLiveXmxPresenter>(m_pDevice.Get(),m_pDeviceContext.Get(),m_pInteropQueue.Get());
+    return m_LiveXmx->Stage(frameId,multiplier,reset,projection,hudless,depth,motion);
+}
+void CGraphic_Device::Cancel_LiveXmx() { if (m_LiveXmx) m_LiveXmx->Cancel(); }
+const char* CGraphic_Device::Get_LiveXmxStatus() const
+{
+    if (!m_bLiveXmxCapable) return "Requires NVIDIA D3D11On12 on a D3D12 feature level 12.0 device.";
+    return m_LiveXmx ? m_LiveXmx->Status() : "Ready to enable live XMX";
+}
+uint32_t CGraphic_Device::Get_LastLiveXmxPresentCount() const { return m_LiveXmx ? m_LiveXmx->LastCount() : 0; }
 
 // GameInstance의 프레임 사이 크기 변경이다. 상위 렌더 타깃 준비가 끝난 뒤 기본 출력 크기를 바꾼다.
 // 실패 복원을 시도하지만 복원 API도 실패할 수 있어 모든 실패에서 이전 화면을 보장하지 않는다.
@@ -242,9 +333,12 @@ HRESULT CGraphic_Device::Resize_BackBuffer(uint32_t width, uint32_t height)
 
     // 호출자는 Target_Manager가 보관한 출력 참조를 이미 해제했다.
     // 렌더 패스 사이의 호출이므로 context 바인딩을 비운 뒤 백버퍼를 교체한다.
+    Cancel_LiveXmx();
     m_bBackBufferResizePending = true;
     m_pDeviceContext->ClearState();
     m_pBackBufferRTV.Reset();
+    if (swapDesc.SwapEffect == DXGI_SWAP_EFFECT_FLIP_DISCARD)
+        m_pDeviceContext->Flush();
     result = m_pSwapChain->ResizeBuffers(0u, width, height, DXGI_FORMAT_UNKNOWN, swapDesc.Flags);
     if (FAILED(result))
     {
@@ -350,6 +444,9 @@ HRESULT CGraphic_Device::Set_FullscreenMode(bool fullscreen, uint32_t width, uin
 // 바인딩 해제와 Flush 후 자체 COM 참조를 놓으며, 다른 소유자가 가진 참조까지 강제로 해제하지 않는다.
 void CGraphic_Device::Shutdown()
 {
+    m_LiveXmx.reset();
+    m_pInteropQueue.Reset();
+    m_bLiveXmxCapable = false;
 	if (nullptr != m_pDeviceContext)
 	{
 		m_pDeviceContext->ClearState();
@@ -392,7 +489,7 @@ void CGraphic_Device::Shutdown()
 
 // 현재 장치의 adapter/factory 계통에서 swap chain을 만든다.
 // 이전 API 학습 메모는 보존하며 실제 출력 형식·샘플 수·표시 모드는 아래 descriptor를 따른다.
-HRESULT CGraphic_Device::Ready_SwapChain(HWND hWnd, WINMODE isWindowed, int32_t iWinCX, int32_t iWinCY)
+HRESULT CGraphic_Device::Ready_SwapChain(HWND hWnd, WINMODE isWindowed, int32_t iWinCX, int32_t iWinCY, bool useD3D11On12)
 {
 	ComPtr<IDXGIDevice>			pDevice = nullptr;
 	m_pDevice->QueryInterface(__uuidof(IDXGIDevice), (void**)pDevice.GetAddressOf());
@@ -422,7 +519,9 @@ HRESULT CGraphic_Device::Ready_SwapChain(HWND hWnd, WINMODE isWindowed, int32_t 
 	/* 스케치북에 사과를 그릴꺼야. */
 	/* RENDER_TARGET : 그림을 당하는 대상. 스케치북 */
 	SwapChain.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-	SwapChain.BufferCount = 1;
+	// D3D11On12가 DXGI의 D3D11 소유 flip chain을 관리한다. GetBuffer(0)의 논리 백버퍼와
+	// 기존 RTV/resize 경로를 그대로 쓰며 Present의 실제 D3D12 자원 전환은 매핑 계층이 맡는다.
+	SwapChain.BufferCount = useD3D11On12 ? 2u : 1u;
 
 	/*스왑하는 형태 : 모니터 주사율에 따라 조절해도 됨. */
 	SwapChain.BufferDesc.RefreshRate.Numerator = 60;
@@ -435,7 +534,7 @@ HRESULT CGraphic_Device::Ready_SwapChain(HWND hWnd, WINMODE isWindowed, int32_t 
 
 	SwapChain.OutputWindow = hWnd;	
 	SwapChain.Windowed = static_cast<BOOL>(isWindowed);
-	SwapChain.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+	SwapChain.SwapEffect = useD3D11On12 ? DXGI_SWAP_EFFECT_FLIP_DISCARD : DXGI_SWAP_EFFECT_DISCARD;
 	SwapChain.Flags = DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH;
 
 	/* 백버퍼라는 텍스처(ID3D11Texture2D)를 생성했다. */	

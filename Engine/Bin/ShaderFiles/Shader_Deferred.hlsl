@@ -93,6 +93,12 @@ SamplerState SourceGradingSampler
     AddressU = Clamp;
     AddressV = Clamp;
 };
+// Workbench가 월드 최종 draw에만 제출하는 표시 공간 입력이다.
+uint        g_iDisplayPreview;
+Texture2D<float> g_DisplayAdaptedEV;
+float4      g_vDisplayGrade;         // 그림자, 하이라이트, 대비, 채도
+float4      g_vDisplayLens;          // 선명도, 색수차(px), 비네트, 입자 강도
+float2      g_vDisplayHighlightTime; // 하이라이트 채도, presentation 시각(초)
 uint        g_iFXAAEnabled;
 float       g_fFXAASubpixel;
 float       g_fFXAAEdgeThreshold;
@@ -1880,7 +1886,7 @@ float3 Sample_SourceGradingLut(float3 color)
 
 // SceneHDR와 선택 Bloom을 합하고 exposure를 적용한다. source tone+grading 또는 Hable+gamma 경로 중 하나를 고른다.
 // portrait는 먼저 alpha-over 결과를 straight RGB로 복구한다. color filter/desaturation은 현재 Hable 분기에서만 적용된다.
-float3 Resolve_FinalLDR(float2 vTexcoord)
+float3 Resolve_FinalLDR(float exposure, float2 vTexcoord)
 {
     const float4 sceneSample = g_SceneHDRTexture.Sample(
         PostProcessSampler, clamp(vTexcoord, 0.f, 1.f));
@@ -1898,11 +1904,11 @@ float3 Resolve_FinalLDR(float2 vTexcoord)
     float3 vSceneWithBloom = vScene + vBloom * g_vSceneBloomTint.rgb;
     if (g_iSourcePostProcessEnabled != 0)
         return Sample_SourceGradingLut(Tonemap_SourceCustomizable(
-            Sanitize_HDR(vSceneWithBloom * g_fToneMapExposure)));
+            Sanitize_HDR(vSceneWithBloom * exposure)));
     float3 vWhiteScale = max(Tonemap_Hable(
         max(g_fToneMapWhitePoint, 1.f).xxx), 0.00001f);
     float3 vMapped = Tonemap_Hable(vSceneWithBloom *
-        max(g_fToneMapExposure, 0.01f)) / vWhiteScale;
+        max(exposure, 0.01f)) / vWhiteScale;
     float3 displayColor = pow(saturate(vMapped),
         1.f / max(g_fToneMapGamma, 1.f));
     // 표시 공간의 adapter이며 원작의 packed LUT 변환 자체는 아니다.
@@ -1924,18 +1930,18 @@ float Final_Luminance(float3 vColor)
 
 // 현재 pixel과 주변 표시색의 휘도 대비로 edge 방향을 추정하고 제한된 구간을 다시 샘플한다.
 // LDR 변환을 끝낸 색을 필터링하며 OFF면 중심값 그대로다. 이는 MSAA geometry coverage 계산과 다르다.
-float3 Resolve_FinalFXAA(float2 vTexcoord)
+float3 Resolve_FinalFXAA(float exposure, float2 vTexcoord)
 {
     float3 vCenter = float3(0.f, 0.f, 0.f);
-    vCenter = Resolve_FinalLDR(vTexcoord);
+    vCenter = Resolve_FinalLDR(exposure, vTexcoord);
     if (0u == g_iFXAAEnabled || g_fFXAASubpixel <= 0.f)
         return vCenter;
 
     float2 vTexel = max(g_vInverseSceneSize, 0.000001f);
-    float3 vNW = Resolve_FinalLDR(vTexcoord + vTexel * float2(-1.f, -1.f));
-    float3 vNE = Resolve_FinalLDR(vTexcoord + vTexel * float2( 1.f, -1.f));
-    float3 vSW = Resolve_FinalLDR(vTexcoord + vTexel * float2(-1.f,  1.f));
-    float3 vSE = Resolve_FinalLDR(vTexcoord + vTexel * float2( 1.f,  1.f));
+    float3 vNW = Resolve_FinalLDR(exposure, vTexcoord + vTexel * float2(-1.f, -1.f));
+    float3 vNE = Resolve_FinalLDR(exposure, vTexcoord + vTexel * float2( 1.f, -1.f));
+    float3 vSW = Resolve_FinalLDR(exposure, vTexcoord + vTexel * float2(-1.f,  1.f));
+    float3 vSE = Resolve_FinalLDR(exposure, vTexcoord + vTexel * float2( 1.f,  1.f));
 
     float fLumaM = Final_Luminance(vCenter);
     float fLumaNW = Final_Luminance(vNW);
@@ -1964,15 +1970,57 @@ float3 Resolve_FinalFXAA(float2 vTexcoord)
         -8.f, 8.f) * vTexel;
 
     float3 vBlendA = 0.5f * (
-        Resolve_FinalLDR(vTexcoord + vDirection * (-1.f / 6.f)) +
-        Resolve_FinalLDR(vTexcoord + vDirection * ( 1.f / 6.f)));
+        Resolve_FinalLDR(exposure, vTexcoord + vDirection * (-1.f / 6.f)) +
+        Resolve_FinalLDR(exposure, vTexcoord + vDirection * ( 1.f / 6.f)));
     float3 vBlendB = vBlendA * 0.5f + 0.25f * (
-        Resolve_FinalLDR(vTexcoord + vDirection * -0.5f) +
-        Resolve_FinalLDR(vTexcoord + vDirection *  0.5f));
+        Resolve_FinalLDR(exposure, vTexcoord + vDirection * -0.5f) +
+        Resolve_FinalLDR(exposure, vTexcoord + vDirection *  0.5f));
     float fLumaB = Final_Luminance(vBlendB);
     float3 vEdgeColor =
         (fLumaB < fLumaMin || fLumaB > fLumaMax) ? vBlendA : vBlendB;
     return lerp(vCenter, vEdgeColor, saturate(g_fFXAASubpixel));
+}
+
+// 장면의 FXAA 중심색을 보존하면서 사용자가 선택한 공간 필터만 추가 샘플을 읽는다.
+// 오프셋은 장면 texel 단위이고 화면 가장자리 밖은 Resolve_FinalLDR에서 clamp한다.
+float3 Apply_DisplayPreview(float exposure, float2 uv, float2 pixel, float3 resolved)
+{
+    float3 color = resolved;
+    const float2 texel = g_vInverseSceneSize;
+    if (g_vDisplayLens.x > 0.f || g_vDisplayLens.y > 0.f)
+    {
+        const float3 center = Resolve_FinalLDR(exposure, uv);
+        if (g_vDisplayLens.x > 0.f)
+        {
+            const float3 left = Resolve_FinalLDR(exposure, uv - float2(texel.x, 0.f));
+            const float3 right = Resolve_FinalLDR(exposure, uv + float2(texel.x, 0.f));
+            const float3 up = Resolve_FinalLDR(exposure, uv - float2(0.f, texel.y));
+            const float3 down = Resolve_FinalLDR(exposure, uv + float2(0.f, texel.y));
+            // 표시 공간의 4방향 unsharp mask. 큰 경계에서 지나친 밝은 테두리를 제한한다.
+            color += g_vDisplayLens.x * clamp(center - (left + right + up + down) * .25f, -.125f, .125f);
+        }
+        if (g_vDisplayLens.y > 0.f)
+        {
+            const float2 offset = (uv * 2.f - 1.f) * texel * g_vDisplayLens.y;
+            color.r += Resolve_FinalLDR(exposure, uv + offset).r - center.r;
+            color.b += Resolve_FinalLDR(exposure, uv - offset).b - center.b;
+        }
+    }
+    float luma = saturate(Final_Luminance(color));
+    // 양 끝의 흑·백을 보존하는 완만한 가중치로 암부와 명부를 각각 조절한다.
+    color += 2.f * luma * (1.f - luma) * lerp(g_vDisplayGrade.x, g_vDisplayGrade.y, luma);
+    color = .5f + (color - .5f) * g_vDisplayGrade.z;
+    luma = Final_Luminance(color);
+    float chroma = g_vDisplayGrade.w * lerp(1.f, g_vDisplayHighlightTime.x, smoothstep(.5f, 1.f, luma));
+    color = lerp(luma.xxx, color, chroma);
+    const float2 radial = uv * 2.f - 1.f;
+    color *= 1.f - g_vDisplayLens.z * smoothstep(.15f, 2.f, dot(radial, radial));
+    if (g_vDisplayLens.w > 0.f)
+    {
+        const uint tick = (uint)floor(g_vDisplayHighlightTime.y * 24.f);
+        color += (Presentation_Hash(floor(pixel), tick) - .5f) * (.065f * g_vDisplayLens.w);
+    }
+    return saturate(color);
 }
 
 // 최대 RGB 하나로 나눠 채널 비율을 유지한 뒤 진단용 gamma를 적용한다. 제품 장면 tone 곡선은 아니다.
@@ -1985,7 +2033,7 @@ float3 Compress_MaterialDiagnosticHDR(float3 color)
 }
 
 // 진단용으로 Bloom/exposure/tone까지만 보여준다. source LUT grading과 FXAA 전의 성분을 분리한다.
-float3 Resolve_SceneToneBeforeGrade(float2 uv)
+float3 Resolve_SceneToneBeforeGrade(float exposure, float2 uv)
 {
     const float3 scene = Sanitize_HDR(g_SceneHDRTexture.Sample(
         PostProcessSampler, clamp(uv, 0.f, 1.f)).rgb);
@@ -1993,9 +2041,9 @@ float3 Resolve_SceneToneBeforeGrade(float2 uv)
         PostProcessSampler, clamp(uv, 0.f, 1.f)).rgb) : 0.f;
     const float3 input = scene + bloom * g_vSceneBloomTint.rgb;
     if (g_iSourcePostProcessEnabled != 0)
-        return Tonemap_SourceCustomizable(Sanitize_HDR(input * g_fToneMapExposure));
+        return Tonemap_SourceCustomizable(Sanitize_HDR(input * exposure));
     const float3 white = max(Tonemap_Hable(max(g_fToneMapWhitePoint, 1.f).xxx), 0.00001f);
-    const float3 mapped = Tonemap_Hable(input * max(g_fToneMapExposure, 0.01f)) / white;
+    const float3 mapped = Tonemap_Hable(input * max(exposure, 0.01f)) / white;
     return pow(saturate(mapped), 1.f / max(g_fToneMapGamma, 1.f));
 }
 
@@ -2004,6 +2052,9 @@ float3 Resolve_SceneToneBeforeGrade(float2 uv)
 // 진단의 marker별 채널 의미를 확인해야 하며 marker7의 Specular RT에는 diffuse를 포함한 직접광이 들어 있다.
 PS_OUT_BACKBUFFER PS_MAIN_FINAL(PS_IN In)
 {
+    float exposure = g_fToneMapExposure;
+    [branch] if ((g_iDisplayPreview & 2u) != 0u)
+        exposure *= exp2(g_DisplayAdaptedEV.Load(int3(0, 0, 0)));
     PS_OUT_BACKBUFFER Out = (PS_OUT_BACKBUFFER)0;
     // 장면 전체 진단은 marker와 무관하게 캐릭터와 배경을 포함한다.
     // HDR은 Bloom/exposure/tone 전이고 Tone은 Bloom/exposure를 포함하되 grading 전이다.
@@ -2015,9 +2066,9 @@ PS_OUT_BACKBUFFER PS_MAIN_FINAL(PS_IN In)
             color = Compress_MaterialDiagnosticHDR(Sanitize_HDR(g_SceneHDRTexture.Sample(
                 PostProcessSampler, In.vTexcoord).rgb));
         else if (g_MaterialDebugView == 12u)
-            color = Resolve_SceneToneBeforeGrade(In.vTexcoord);
+            color = Resolve_SceneToneBeforeGrade(exposure, In.vTexcoord);
         else
-            color = Resolve_FinalLDR(In.vTexcoord);
+            color = Resolve_FinalLDR(exposure, In.vTexcoord);
         Out.vBackBuffer = float4(color, 1.f);
         return Out;
     }
@@ -2095,7 +2146,10 @@ PS_OUT_BACKBUFFER PS_MAIN_FINAL(PS_IN In)
         Out.vBackBuffer = float4(color, 1.f);
         return Out;
     }
-    Out.vBackBuffer = float4(Resolve_FinalFXAA(In.vTexcoord), 1.f);
+    float3 finalColor = Resolve_FinalFXAA(exposure, In.vTexcoord);
+    [branch] if (g_iDisplayPreview != 0u)
+        finalColor = Apply_DisplayPreview(exposure, In.vTexcoord, In.vPosition.xy, finalColor);
+    Out.vBackBuffer = float4(finalColor, 1.f);
 
     return Out;
 }
@@ -2110,7 +2164,7 @@ float4 PS_MAIN_PORTRAIT_RESOLVE(PS_IN In) : SV_TARGET0
         PostProcessSampler, saturate(In.vTexcoord)).a);
     if (coverage <= 1e-4f)
         return float4(0.f, 0.f, 0.f, 0.f);
-    return float4(Resolve_FinalFXAA(In.vTexcoord), coverage);
+    return float4(Resolve_FinalFXAA(g_fToneMapExposure, In.vTexcoord), coverage);
 }
 
 

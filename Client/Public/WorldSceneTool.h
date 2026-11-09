@@ -4,6 +4,7 @@
 
 #ifdef _DEBUG
 #include "DeployPropRuntime.h"
+#include "WorldSceneDxrPreview.h"
 #include "MapPlacementEditSession.h"
 #include <array>
 #include <memory>
@@ -20,7 +21,7 @@ class IMapAuthoringHost;
 class CWorldSceneTool final
 {
 public:
-    CWorldSceneTool();
+    explicit CWorldSceneTool(ComPtr<ID3D11Device> device);
     ~CWorldSceneTool();
     void Open();
     void Hide();
@@ -78,6 +79,7 @@ private:
     std::vector<size_t> m_FilteredRows;
     bool m_bRowsDirty = true;
     bool m_bDeploySelected = false;
+    CWorldSceneDxrPreview m_DxrPreview;
     uint32_t m_InspectMeshIndex = UINT32_MAX;
     std::optional<MAP_WORLD_MESH_PICK> m_MapSelection;
     std::optional<DEPLOY_WORLD_MESH_PICK> m_DeploySelection;

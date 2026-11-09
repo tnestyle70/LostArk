@@ -156,7 +156,7 @@ void TextureId(const char* label, const std::filesystem::path& path)
 }
 }
 
-CWorldSceneTool::CWorldSceneTool() = default;
+CWorldSceneTool::CWorldSceneTool(ComPtr<ID3D11Device> device) : m_DxrPreview(std::move(device)) {}
 CWorldSceneTool::~CWorldSceneTool() { Stop_AnimationPreview(); Stop_SelfMotionPreview(); }
 IMapAuthoringHost* CWorldSceneTool::Host() const
 {
@@ -168,6 +168,7 @@ IMapAuthoringHost* CWorldSceneTool::Host() const
 void CWorldSceneTool::Open() { m_bOpen = true; m_bRowsDirty = true; }
 void CWorldSceneTool::Hide()
 {
+    m_DxrPreview.Invalidate();
     m_bOpen = false; m_bPickRequested = false; m_bFocusRequested = false;
     Stop_AnimationPreview(); Stop_SelfMotionPreview();
 }
@@ -191,6 +192,7 @@ bool CWorldSceneTool::Release_PlacementEditing(std::string& status)
 }
 void CWorldSceneTool::Update(float deltaSeconds, bool visible)
 {
+    m_DxrPreview.BeginFrame();
     m_Edit.Update(visible && m_bOpen && !m_bDeploySelected);
     auto* current = Find_ActiveMapAuthoringHost();
     const auto level = current ? current->Get_MapAuthoringLevelIndex() : UINT32_MAX;
@@ -204,6 +206,7 @@ void CWorldSceneTool::Update(float deltaSeconds, bool visible)
         m_InspectMeshIndex = UINT32_MAX;
         m_Edit.End_EditGesture();
         m_bPickRequested = false; m_bFocusRequested = false;
+        m_DxrPreview.Invalidate();
         m_LevelIndex = level; m_AreaId = area; m_RuntimeGeneration = generation; m_bRowsDirty = true;
     }
     if (!visible || !m_bOpen)
@@ -611,6 +614,7 @@ void CWorldSceneTool::Render_MaterialDetails()
         }
         ImGui::EndCombo();
     }
+    m_DxrPreview.Draw(model, mesh, id, deploy);
     if (!exactPick) ImGui::TextDisabled("Placement selected. This mesh is a read-only inspection choice; Pick in world identifies a hit.");
     const auto& materialName = model->Get_MaterialName(mesh);
     uint32_t slot = 0u;
