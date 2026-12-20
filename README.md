@@ -4,7 +4,7 @@
 
 보스의 공격을 만들 때는 동작에 맞춰 이펙트와 효과음을 재생하고, 공격이 닿는 순간에만 피해를 줘야 합니다. 연출과 판정을 여러 도구에서 따로 수정하면 동작을 한 번 늦출 때마다 나머지 시점도 다시 맞춰야 했습니다.
 
-게임 화면에서 패턴을 반복 재생하면서 동작과 연출, 판정 구간을 같은 시간축에 놓고 함께 옮길 수 있는 시퀀서를 구현했습니다. 발탄과 쿠크세이튼의 행동과 서버의 공격 판정도 담당했습니다.
+게임 화면에서 패턴을 반복 재생하면서 동작과 연출, 판정 구간을 같은 시간축에 놓고 함께 옮길 수 있는 시퀀서를 구현했습니다. 보스의 행동과 서버의 공격 판정도 담당했습니다.
 
 [프로젝트 영상](https://geonbo-game-client.kind-bead-3249.chatgpt.site/#lostark) · [노션 포트폴리오](https://shy-scorpio-3d0.notion.site/43bb8c3c75e281b8b791cdfcb9bf6da3) · [기술소개서 PDF](https://geonbo-game-client.kind-bead-3249.chatgpt.site/media/presentation.pdf) · [코드리뷰서 PDF](https://geonbo-game-client.kind-bead-3249.chatgpt.site/media/code-review.pdf)
 
@@ -34,7 +34,7 @@
             게임 화면에서 반복 재생
 ~~~
 
-보스가 같은 공격을 세 번 반복하면 시퀀서에는 세 동작이 서로 다른 시각에 표시됩니다. 각 동작에 재생용 ID를 따로 부여하고 원본 ID도 함께 저장해, 어느 구간을 선택해도 편집할 원본을 찾을 수 있게 했습니다.
+시퀀서에서는 원본 리소스와 시간축에 놓인 재생 구간을 구분합니다. 구간마다 고유한 배치 ID를 부여하고 재생에 필요한 원본 ID를 함께 저장했습니다.
 
 여러 곳에 배치한 같은 효과음 중 하나만 늦추려면 원본 파일 이름만으로는 편집할 위치를 찾을 수 없습니다. [선택한 배치의 ID로 행을 찾고](Client/Private/KoukuSaydonActionWorkbench_Presentation.cpp#L1173-L1183) 연결된 원본 ID까지 일치할 때만 편집 후보의 행을 교체합니다.
 
@@ -60,7 +60,7 @@ outStatus.clear();
 return true;
 ~~~
 
-예를 들어 끝까지 각각 420ms와 120ms 남은 두 배치를 300ms 늦추면 둘 다 120ms씩 움직입니다. [편집 후보를 복사한 뒤](Client/Private/KoukuSaydonActionWorkbench_Presentation.cpp#L537-L573) 연출과 판정 양쪽에 같은 값을 더합니다. 아래는 연결된 판정에 적용하는 부분입니다.
+예를 들어 끝까지 각각 420ms와 120ms 남은 두 배치를 300ms 늦추면 둘 다 120ms씩 움직입니다. [현재 편집본을 복사한 뒤](Client/Private/KoukuSaydonActionWorkbench_Presentation.cpp#L537-L573) 연출과 판정 양쪽에 같은 값을 더합니다. 아래는 연결된 판정에 적용하는 부분입니다.
 
 ~~~cpp
 for (const auto &id : move.logicIds)
@@ -70,7 +70,7 @@ for (const auto &id : move.logicIds)
 }
 ~~~
 
-그룹 밖의 충돌 영역도 같은 판정 구간을 쓴다면 선택하지 않은 공격까지 달라질 수 있습니다. [공유 여부를 검사해](Client/Private/KoukuSaydonActionWorkbench_Helpers.cpp#L708-L715) 이동을 취소합니다. 드래그 도중에 편집본이나 선택 대상이 달라졌을 때도 원래 시각을 유지합니다.
+그룹 밖의 충돌 영역도 같은 판정 구간을 쓴다면 선택하지 않은 공격까지 달라질 수 있습니다. [공유 여부를 검사해](Client/Private/KoukuSaydonActionWorkbench_Helpers.cpp#L708-L715) 이동을 취소합니다. 드래그 도중에 편집본이나 선택 대상이 달라지면 변경을 취소합니다. 문서를 복사하는 비용이 들지만, 검사를 마친 사본만 확정하므로 일부 구간만 이동한 상태가 원본에 남지 않습니다.
 
 | 작업 | 구현 | 코드 |
 | :--- | :--- | :--- |
@@ -90,9 +90,9 @@ for (const auto &id : move.logicIds)
 
 ### 폭발 순간에 각 플레이어의 보호 상태를 확인했습니다
 
-쿠크세이튼의 빙고 패턴에서는 같은 폭발을 맞아도 그 순간에 어떤 보호 효과가 남아 있는지에 따라 생존 여부가 달라집니다.
+같은 폭발을 맞아도 특정 보호 효과가 남은 플레이어만 살아남는 공격이 있습니다. 일반 무적 여부만 확인하면 이 공격을 막을 수 없는 효과까지 허용하게 됩니다.
 
-서버는 빙고판 위의 생존자 중 한 명에게 폭탄 표식을 부여하고, 표식을 세 번 부여할 때마다 특수 패턴을 예약합니다. 폭발 순간에는 파티원별로 빙고 줄 완성 효과나 이난나의 보호가 남아 있는지 확인합니다. 일반 무적이나 아이템으로 얻은 보호 효과는 이 판정에서 제외합니다.
+쿠크세이튼의 빙고 패턴에서 서버는 생존자 중 한 명에게 폭탄 표식을 부여하고, 표식을 세 번 부여할 때마다 특수 패턴을 예약합니다. 폭발 순간에는 파티원별로 빙고 줄 완성 효과나 이난나의 보호가 남아 있는지 확인합니다. 일반 무적이나 아이템으로 얻은 보호 효과는 이 판정에서 제외합니다.
 
 [폭탄 표식](Server/Private/GameRoom_KoukuPlayerCommands.cpp#L486-L506) → [특수 패턴 전환](Server/Private/GameRoom_KoukuRaidFlow.cpp#L446-L496) → [파티원별 피해 판정](Server/Private/GameRoom_KoukuMechanics.cpp#L456-L497) · [전환 실패 시 상태 보존 테스트](Server/Private/ServerGameplayContractTests_KoukuRaid.cpp#L394-L461)
 
