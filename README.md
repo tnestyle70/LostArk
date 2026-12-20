@@ -1,12 +1,18 @@
-# 로스트아크 모작 | 발탄·쿠크세이튼 레이드
+# 로스트아크 모작 | 한 시간축에서 보스의 연출과 공격 판정을 편집했습니다
 
 **C++ · DirectX 11**　|　4인 팀 프로젝트 · 2026.07–10　|　**홍건보** · 팀장 2개월
 
-발탄의 돌진부터 쿠크세이튼 3관문 빙고까지, 보스의 행동과 공격 판정을 구현했습니다. 팀원이 보스 동작을 재생하며 이펙트와 타격 판정의 시점을 조정할 수 있도록 **보스 패턴 시퀀서**를 만들었습니다.
+보스의 공격을 만들 때는 동작에 맞춰 이펙트와 효과음을 재생하고, 공격이 닿는 순간에만 피해를 줘야 합니다. 연출과 판정을 여러 도구에서 따로 수정하면 동작을 한 번 늦출 때마다 나머지 시점도 다시 맞춰야 했습니다.
+
+게임 화면에서 패턴을 반복 재생하면서 동작과 연출, 판정 구간을 같은 시간축에 놓고 함께 옮길 수 있는 시퀀서를 구현했습니다. 발탄과 쿠크세이튼의 행동과 서버의 공격 판정도 담당했습니다.
+
+[프로젝트 영상](https://geonbo-game-client.kind-bead-3249.chatgpt.site/#lostark) · [노션 포트폴리오](https://shy-scorpio-3d0.notion.site/43bb8c3c75e281b8b791cdfcb9bf6da3) · [기술소개서 PDF](https://geonbo-game-client.kind-bead-3249.chatgpt.site/media/presentation.pdf) · [코드리뷰서 PDF](https://geonbo-game-client.kind-bead-3249.chatgpt.site/media/code-review.pdf)
+
+**목차**　[도구와 시간축](#보스-패턴-편집) · [그룹 이동](#여러-요소의-간격을-유지하며-이동했습니다) · [레이드 판정](#레이드-전투-판정) · [실행 환경](#프로젝트-구성과-실행-환경)
 
 [![로스트아크 모작 자막 영상 재생](https://i.ytimg.com/vi/GkypM5AM4ko/maxresdefault.jpg)](https://www.youtube.com/watch?v=GkypM5AM4ko)
 
-**[▶ 자막 영상 보기](https://www.youtube.com/watch?v=GkypM5AM4ko)**　·　[포트폴리오에서 챕터 선택](https://geonbo-game-portfolio.easy-myna-1956.chatgpt.site/#lostark)
+**[▶ 자막 영상 보기](https://www.youtube.com/watch?v=GkypM5AM4ko)**
 
 | 영상 구간 | 주요 장면 |
 | :--- | :--- |
@@ -14,27 +20,77 @@
 | [03:30](https://www.youtube.com/watch?v=GkypM5AM4ko&t=210s) | 쿠크세이튼 3관문 쇼타임 |
 | [10:18](https://www.youtube.com/watch?v=GkypM5AM4ko&t=618s) | 통합 리소스 툴 |
 | [11:31](https://www.youtube.com/watch?v=GkypM5AM4ko&t=691s) | 보스 패턴 시퀀서 편집 |
+| [13:50](https://www.youtube.com/watch?v=GkypM5AM4ko&t=830s) | 여러 박스를 함께 옮기는 그룹 이동 |
+| [15:49](https://www.youtube.com/watch?v=GkypM5AM4ko&t=949s) | 이펙트 툴에서 효과 재생 |
 | [1:00:54](https://www.youtube.com/watch?v=GkypM5AM4ko&t=3654s) | 게임 플레이 시작 |
 
 ## 보스 패턴 편집
 
+공격 연출을 만들 때 [통합 리소스 툴](Client/Private/CompositionResourceTree.cpp#L20-L67)에서 사용할 자료를 고릅니다. 이펙트 툴에서 시각 효과를 미리 보고, 시퀀서에서 동작과 효과음, 충돌 영역을 언제 재생할지 정합니다.
+
+~~~text
+리소스 선택 → 시간축에 배치 → 그룹 이동 → 편집 원본 저장 → 실행 데이터 게시
+                  ↓
+            게임 화면에서 반복 재생
+~~~
+
 보스가 같은 공격을 세 번 반복하면 시퀀서에는 세 동작이 서로 다른 시각에 표시됩니다. 각 동작에 재생용 ID를 따로 부여하고 원본 ID도 함께 저장해, 어느 구간을 선택해도 편집할 원본을 찾을 수 있게 했습니다.
+
+여러 곳에 배치한 같은 효과음 중 하나만 늦추려면 원본 파일 이름만으로는 편집할 위치를 찾을 수 없습니다. [선택한 배치의 ID로 행을 찾고](Client/Private/KoukuSaydonActionWorkbench_Presentation.cpp#L1173-L1183) 연결된 원본 ID까지 일치할 때만 편집 후보의 행을 교체합니다.
+
+### 여러 요소의 간격을 유지하며 이동했습니다
+
+시간축의 박스 하나는 특정 연출이나 판정의 시작 시각과 길이를 나타냅니다. 이펙트와 효과음을 함께 옮길 때 한쪽만 패턴 끝에 멈추면 소리와 빛이 맞던 장면이 어긋납니다. [이동할 대상과 이동량](Client/Private/KoukuSaydonActionWorkbench_Internal.h#L46-L51)을 한 구조체에 담았습니다. 연출과 연결된 판정은 각각 목록으로 관리하되, 이동량은 하나만 둡니다.
+
+~~~cpp
+struct PRESENTATION_TIMELINE_MOVE
+{
+    // occurrenceIds는 Presentation 배치, logicIds는 함께 움직여야 할 Logic 배치 ID다. 공유 Logic 정의 ID가 아니다.
+    std::vector<std::string> occurrenceIds, logicIds;
+    std::int64_t deltaMs = 0;
+};
+~~~
+
+[준비 단계](Client/Private/KoukuSaydonActionWorkbench_Helpers.cpp#L692-L719)에서 선택한 배치 중 가장 이른 시작점과 가장 늦은 끝점을 구합니다. 패턴의 앞뒤 경계를 모두 지킬 수 있도록 요청한 이동량을 한 번만 제한합니다.
+
+~~~cpp
+staged.deltaMs = std::clamp(requestedDeltaMs, -earliest, std::int64_t(Pattern_DurationMs(pattern)) - latest);
+outMove = std::move(staged);
+outStatus.clear();
+return true;
+~~~
+
+예를 들어 끝까지 각각 420ms와 120ms 남은 두 배치를 300ms 늦추면 둘 다 120ms씩 움직입니다. [편집 후보를 복사한 뒤](Client/Private/KoukuSaydonActionWorkbench_Presentation.cpp#L537-L573) 연출과 판정 양쪽에 같은 값을 더합니다. 아래는 연결된 판정에 적용하는 부분입니다.
+
+~~~cpp
+for (const auto &id : move.logicIds)
+{
+    auto *box = Find_LogicBox(*pattern, id);
+    box->iStartMs = static_cast<std::uint32_t>(std::int64_t(box->iStartMs) + move.deltaMs);
+}
+~~~
+
+그룹 밖의 충돌 영역도 같은 판정 구간을 쓴다면 선택하지 않은 공격까지 달라질 수 있습니다. [공유 여부를 검사해](Client/Private/KoukuSaydonActionWorkbench_Helpers.cpp#L708-L715) 이동을 취소합니다. 드래그 도중에 편집본이나 선택 대상이 달라졌을 때도 원래 시각을 유지합니다.
 
 | 작업 | 구현 | 코드 |
 | :--- | :--- | :--- |
 | 리소스 배치 | 리소스를 끌기 시작할 때 선택한 내용을 보관하고, 시퀀서에 놓을 때 같은 항목인지 확인합니다. | [드래그와 드롭](Client/Private/CompositionResourceTree.cpp#L20-L67) |
 | 시간축 구성 | 앞 단계의 길이를 누적해 애니메이션 시작 시각을 구하고, 판정·소환·연출을 같은 시간축에 표시합니다. | [시작 시각 계산](Client/Private/KoukuSaydonActionWorkbench_Timeline.cpp#L41-L74) · [반복 구간과 원본 연결](Client/Private/KoukuSaydonActionWorkbench_Timeline.cpp#L75-L123) |
-| 패턴 게시 | 편집 내용이 저장되지 않았거나 디스크의 원본이 바뀌면 게시를 멈춥니다. | [게시 전 검사](Client/Private/KoukuSaydonActionWorkbench_Publish.cpp#L41-L59) |
+| 패턴 게시 | 시퀀서 작업 공간에서는 미리보기와 저장까지 지원합니다. 패턴 편집 화면에서 게시할 때 저장하지 않은 변경이나 디스크의 원본 변경이 있으면 중단합니다. | [게시 전 검사](Client/Private/KoukuSaydonActionWorkbench_Publish.cpp#L41-L59) |
 
 ## 레이드 전투 판정
 
-### 발탄 돌진과 벽 충돌
+### 빠르게 돌진하는 보스의 이동 경로를 검사했습니다
 
-발탄이 한 번에 벽 너머까지 이동해도 충돌을 놓치지 않도록 서버에서 이동 경로 전체를 검사합니다. 발탄의 충돌 반경을 고려해 첫 번째 벽 바로 앞에서 돌진을 멈추고, 그 벽이 파괴 대상인지 확인합니다.
+한 번의 위치 갱신으로 보스가 벽을 지나칠 수 있어 도착점만 검사하면 충돌을 놓칠 수 있습니다.
+
+서버에서 돌진 경로 전체를 검사합니다. 발탄의 충돌 반경을 고려해 첫 번째 벽 바로 앞에서 돌진을 멈추고, 그 벽이 파괴 대상인지 확인합니다.
 
 [돌진 경로 검사](Server/Private/GameRoom_ValtanSimulation.cpp#L591-L627) → [정지 위치 계산과 지형 파괴](Server/Private/GameRoom_ValtanSimulation.cpp#L628-L652)
 
-### 쿠크세이튼 빙고의 폭발과 생존 판정
+### 폭발 순간에 각 플레이어의 보호 상태를 확인했습니다
+
+쿠크세이튼의 빙고 패턴에서는 같은 폭발을 맞아도 그 순간에 어떤 보호 효과가 남아 있는지에 따라 생존 여부가 달라집니다.
 
 서버는 빙고판 위의 생존자 중 한 명에게 폭탄 표식을 부여하고, 표식을 세 번 부여할 때마다 특수 패턴을 예약합니다. 폭발 순간에는 파티원별로 빙고 줄 완성 효과나 이난나의 보호가 남아 있는지 확인합니다. 일반 무적이나 아이템으로 얻은 보호 효과는 이 판정에서 제외합니다.
 
