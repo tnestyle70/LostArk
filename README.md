@@ -8,7 +8,9 @@
 
 [프로젝트 영상](https://geonbo-game-client.kind-bead-3249.chatgpt.site/#lostark) · [노션 포트폴리오](https://shy-scorpio-3d0.notion.site/43bb8c3c75e281b8b791cdfcb9bf6da3) · [기술소개서 PDF](https://geonbo-game-client.kind-bead-3249.chatgpt.site/media/presentation.pdf) · [코드리뷰서 PDF](https://geonbo-game-client.kind-bead-3249.chatgpt.site/media/code-review.pdf)
 
-**목차**　[도구와 시간축](#보스-패턴-편집) · [그룹 이동](#여러-요소의-간격을-유지하며-이동했습니다) · [레이드 판정](#레이드-전투-판정) · [실행 환경](#프로젝트-구성과-실행-환경)
+**목차**　[도구와 시간축](#보스-패턴-편집) · [그룹 이동](#여러-요소의-간격을-유지하며-이동했습니다) · [레이드 판정](#레이드-전투-판정) · [가림 검사](#가림-검사에-쓰는-시간을-제한했습니다) · [실행 환경](#프로젝트-구성과-실행-환경)
+
+**노션 코드 리뷰**　[01 제작 도구](https://shy-scorpio-3d0.notion.site/43bb8c3c75e281d2b589d1662d2c7725) · [06 레이드](https://shy-scorpio-3d0.notion.site/43bb8c3c75e2814bbdcee9fe8ce23f0c) · [08 최적화와 프로파일링](https://shy-scorpio-3d0.notion.site/43cb8c3c75e28177b247dea9c3e149d7)
 
 [![로스트아크 모작 자막 영상 재생](https://i.ytimg.com/vi/GkypM5AM4ko/maxresdefault.jpg)](https://www.youtube.com/watch?v=GkypM5AM4ko)
 
@@ -95,6 +97,22 @@ for (const auto &id : move.logicIds)
 쿠크세이튼의 빙고 패턴에서 서버는 생존자 중 한 명에게 폭탄 표식을 부여하고, 표식을 세 번 부여할 때마다 특수 패턴을 예약합니다. 폭발 순간에는 파티원별로 빙고 줄 완성 효과나 이난나의 보호가 남아 있는지 확인합니다. 일반 무적이나 아이템으로 얻은 보호 효과는 이 판정에서 제외합니다.
 
 [폭탄 표식](Server/Private/GameRoom_KoukuPlayerCommands.cpp#L486-L506) → [특수 패턴 전환](Server/Private/GameRoom_KoukuRaidFlow.cpp#L446-L496) → [파티원별 피해 판정](Server/Private/GameRoom_KoukuMechanics.cpp#L456-L497) · [전환 실패 시 상태 보존 테스트](Server/Private/ServerGameplayContractTests_KoukuRaid.cpp#L394-L461)
+
+## 가림 검사에 쓰는 시간을 제한했습니다
+
+지형 뒤에 완전히 가려진 물체까지 그리면 화면에 보이지 않는 부분에도 그리기 명령을 제출하게 됩니다. 반대로 가려진 물체를 모두 찾아내려다 보면 지형을 검사하는 작업 자체가 길어집니다.
+
+[CRenderer::Cull_StaticOcclusion](Engine/Private/Renderer.cpp#L1343-L1384)은 가림 판정에 쓸 지형의 수와 삼각형 수를 제한하고, 깊이 정보를 만드는 도중에도 경과 시간을 확인합니다. [검사를 마친 뒤](Engine/Private/Renderer.cpp#L1399-L1405) 가려졌다고 확정한 항목만 제외합니다.
+
+~~~cpp
+m_OcclusionVisibleQueue.reserve(objects.size() - size_t(rejected));
+for (size_t i = 0; i < objects.size(); ++i)
+    if (m_OcclusionHidden[i] != 1u) m_OcclusionVisibleQueue.push_back(objects[i]);
+objects.swap(m_OcclusionVisibleQueue);
+m_OcclusionVisibleQueue.clear();
+~~~
+
+검사를 일찍 멈추면 일부 물체가 더 그려질 수 있습니다. 가려졌다는 근거가 부족한 경우 그리기 목록에 남겨 화면에서 물체가 사라지는 오류를 피했습니다.
 
 ## 프로젝트 구성과 실행 환경
 
