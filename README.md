@@ -10,7 +10,7 @@
 
 **목차**　[도구와 시간축](#보스-패턴-편집) · [그룹 이동](#여러-요소의-간격을-유지하며-이동했습니다) · [레이드 판정](#레이드-전투-판정) · [가림 검사](#가림-검사에-쓰는-시간을-제한했습니다) · [실행 환경](#프로젝트-구성과-실행-환경)
 
-**노션 코드 리뷰**　[01 제작 도구](https://shy-scorpio-3d0.notion.site/43bb8c3c75e281d2b589d1662d2c7725) · [06 레이드](https://shy-scorpio-3d0.notion.site/43bb8c3c75e2814bbdcee9fe8ce23f0c) · [08 최적화와 프로파일링](https://shy-scorpio-3d0.notion.site/43cb8c3c75e28177b247dea9c3e149d7)
+**노션 코드 리뷰**　[01 제작 도구](https://shy-scorpio-3d0.notion.site/43cb8c3c75e281229c60fc6cb189b82c) · [06 레이드](https://shy-scorpio-3d0.notion.site/43cb8c3c75e2816c940cc2900ec0bcad) · [08 최적화와 프로파일링](https://shy-scorpio-3d0.notion.site/43cb8c3c75e2810fb6d1ff27c6b757e8)
 
 [![로스트아크 모작 자막 영상 재생](https://i.ytimg.com/vi/GkypM5AM4ko/maxresdefault.jpg)](https://www.youtube.com/watch?v=GkypM5AM4ko)
 
